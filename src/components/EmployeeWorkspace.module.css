@@ -158,7 +158,6 @@
   background: #f9eee0;
   border-color: #efdfc7 !important;
 }
-.priceSubtypes { display: block; margin-top: 2px; font-size: calc(10px * var(--font-scale, 1)); opacity: .8; }
 .prices > div > span {
   display: flex;
   align-items: center;

@@ -35,11 +35,12 @@ final class NotificationText {
         $message=implode("\n",$lines);
         return mb_strlen($message,'UTF-8')<=1000?$message:mb_substr($message,0,997,'UTF-8').'...';
     }
-    private static function quantities(array $items): array {
+    private static function quantities(array $items,bool $harvest): array {
         $empty=['eggs'=>0,'grams'=>0,'trays'=>0,'estimated'=>false];
         $byType=['skm'=>$empty,'skm_new'=>$empty,'cracked'=>$empty]; $total=$empty;
         foreach($items as $item) {
-            $type=$item['category']??''; if($type==='good') $type='skm';
+            $type=$item['category']??'';
+            if($type==='good' || (!$harvest && $type==='skm_new')) $type='skm';
             if(!isset($byType[$type])) continue;
             $eggs=self::number($item['eggs']??0); $grams=round(self::number($item['kg']??0)*1000); $trays=self::number($item['trays']??0);
             $estimated=($item['eggs_estimated']??false)===true;
@@ -50,7 +51,8 @@ final class NotificationText {
             }
         }
         $line=fn(string $label,array $q):string=>$label.': '.self::decimal($q['eggs'],0).' butir'.($q['estimated']?' (perkiraan)':'').', '.self::decimal($q['grams']/1000).' kg, '.self::decimal($q['trays'],0).' krat';
-        return [$line('SKM',$byType['skm']),$line('SKM Baru',$byType['skm_new']),$line('Bentes',$byType['cracked']),$line('Jumlah',$total)];
+        $lines=$harvest ? [$line('SKM',$byType['skm']),$line('SKM Baru',$byType['skm_new'])] : [$line('Telur Baru',$byType['skm'])];
+        return [...$lines,$line('Bentes',$byType['cracked']),$line('Jumlah',$total)];
     }
     private static function invoice(mixed $value): string {
         return is_string($value) && preg_match('/^(?:TK-\d{8}-[a-f0-9]{8}|TRX-\d{8}-\d{4,20})$/iD',$value)?$value:'Belum tercatat';
@@ -65,7 +67,7 @@ final class NotificationText {
             return ['title'=>'Penjualan telur','message'=>self::bounded(array_merge([
                 "$who mencatat penjualan.",'Nota: '.self::invoice($details['number']??null),
                 'Transaksi: '.self::businessDate($details['date']??null),$recorded,
-            ],self::quantities($items),[
+            ],self::quantities($items,false),[
                 'Total penjualan: '.self::rupiah($details['total']??0),
                 'Dibayar: '.self::rupiah($details['paid']??0),
                 'Sisa tagihan: '.self::rupiah($details['balance']??0),
@@ -82,14 +84,14 @@ final class NotificationText {
         };
         return ['title'=>$title,'message'=>self::bounded(array_merge(["$who $action."],
             str_starts_with($activity,'production.')?['Tanggal panen: '.self::businessDate($details['date']??null)]:[],
-            [$recorded],self::quantities($items),['Gudang: '.$status]))];
+            [$recorded],self::quantities($items,in_array($activity,['production.create','production.stocked'],true)),['Gudang: '.$status]))];
     }
     public static function price(array $price,string $actorName): array {
         return ['title'=>'Harga telur diperbarui','message'=>self::bounded([
             self::actor($actorName).' memperbarui harga telur.',
             'Disimpan: '.self::dateTime($price['created_at']??null),
             'Mulai berlaku: '.self::time($price['effective_at']??null,'effective'),
-            'Telur Bagus (SKM dan SKM Baru): '.(isset($price['good_price'])?self::rupiah($price['good_price']).'/kg':'Belum diatur'),
+            'Telur Baru: '.(isset($price['good_price'])?self::rupiah($price['good_price']).'/kg':'Belum diatur'),
             'Telur Bentes: '.(isset($price['cracked_price']) && $price['cracked_price']==0?'Gratis (Rp0/kg)':self::rupiah($price['cracked_price']??0).'/kg'),
         ])];
     }

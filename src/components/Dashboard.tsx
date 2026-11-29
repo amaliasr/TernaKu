@@ -43,7 +43,7 @@ import {
 import { useFarm } from "@/lib/store";
 import { FarmArt } from "./App";
 import { printReceipt } from "@/lib/export";
-import { NEW_EGG_TYPES, EGG_TYPES, eggTypePrice } from "@/lib/egg-types";
+import { NEW_EGG_TYPES, WAREHOUSE_EGG_TYPES, EGG_TYPES, eggTypePrice, warehouseEggLabel } from "@/lib/egg-types";
 import { summarizeEggTypes } from "@/lib/egg-report";
 import styles from "./Dashboard.module.css";
 
@@ -84,7 +84,7 @@ export default function Dashboard({
   if (!state || !user) return null;
   const price = activePrice(state);
   const stock = eggStock(state);
-  const stockTypes = NEW_EGG_TYPES.map(type => ({ type, ...eggStock(state, type) }));
+  const stockTypes = WAREHOUSE_EGG_TYPES.map(type => ({ type, ...eggStock(state, type) }));
   let stockPercent = 0;
   const stockGradient = stockTypes.map(row => {
     const start = stockPercent;
@@ -219,14 +219,13 @@ export default function Dashboard({
             </span>
           </div>
           <div className={styles.priceValues}>
-            {(["skm", "cracked"] as const).map(type => {
+            {WAREHOUSE_EGG_TYPES.map(type => {
               const value = eggTypePrice(price, type);
               return <div key={type} className={`${styles.priceRow} ${type === "cracked" ? styles.bentes : ""}`}>
-                <span><i className="dot" style={{ backgroundColor: EGG_TYPES[type].color }} />{type === "skm" ? "Telur Bagus" : "Telur Bentes"}</span>
+                <span><i className="dot" style={{ backgroundColor: EGG_TYPES[type].color }} />{warehouseEggLabel(type)}</span>
                 <strong>{value === undefined ? "Belum diatur" : type === "cracked" && value === 0 ? "Gratis" : money(value)}{value !== undefined && value > 0 && <small>/kg</small>}</strong>
               </div>;
             })}
-            <p className={styles.sharedPriceNote}>SKM dan SKM Baru memakai harga Telur Bagus.</p>
           </div>
           {user.role === "admin" && (
             <div className={styles.priceActions}>
@@ -509,11 +508,10 @@ export default function Dashboard({
           </div>
           <div className={`stock-breakdown ${styles.stockTypes}`}>
             {stockTypes.map(row => <div key={row.type}>
-              <span className="stock-category"><i className="dot" style={{ backgroundColor: EGG_TYPES[row.type].color }} />{EGG_TYPES[row.type].shortLabel}</span>
+              <span className="stock-category"><i className="dot" style={{ backgroundColor: EGG_TYPES[row.type].color }} />{warehouseEggLabel(row.type)}</span>
               <strong>{number(row.kg, 3)} <small>kg</small></strong>
               <span className="stock-percent">{stock.kg ? Math.round(row.kg / stock.kg * 100) : 0}%</span>
             </div>)}
-            <p className={styles.stockSubtotal}>Bagus (SKM + SKM Baru): {number(stockTypes.filter(row => row.type === "skm" || row.type === "skm_new").reduce((total, row) => total + row.kg, 0), 3)} kg</p>
           </div>
           <button className="btn btn-soft w-100" onClick={() => go("stock")}>
             Lihat pergerakan stok

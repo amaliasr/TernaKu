@@ -51,12 +51,12 @@ test("invalid timestamps and impossible calendar dates have a safe placeholder",
   assert.equal(notificationDateTime("2028-02-29T17:00:00Z"), "01/03/2028 00:00:00 WIB");
 });
 
-test("sale notification includes original invoice, all three types, estimates, debt, source and backdated business date", () => {
+test("sale notification includes original invoice, pooled warehouse types, estimates, debt, source and backdated business date", () => {
   assert.deepEqual(farmNotification(saleEvent, "Sari Wulandari", recordedAt), {
     title: "Penjualan telur",
     message: [
       "Sari mencatat penjualan.", "Nota: TK-20261109-1234ABCD", "Transaksi: 08/11/2026", "Tercatat: 09/11/2026 08:15:30 WIB",
-      "SKM: 17 butir (perkiraan), 1 kg, 0 krat", "SKM Baru: 34 butir, 2 kg, 0 krat", "Bentes: 5 butir, 0,3 kg, 0 krat",
+      "Telur Baru: 51 butir (perkiraan), 3 kg, 0 krat", "Bentes: 5 butir, 0,3 kg, 0 krat",
       "Jumlah: 56 butir (perkiraan), 3,3 kg, 0 krat", "Total penjualan: Rp89.400", "Dibayar: Rp40.000", "Sisa tagihan: Rp49.400",
       "Pembayaran: Sebagian | Tunai", "Stok: Gudang",
     ].join("\n"),
@@ -71,7 +71,7 @@ test("repeated and legacy SKM items aggregate once without multiplying invoice p
     { category: "cracked", eggs: 5, kg: 0.3, trays: 0, eggs_estimated: true },
   ];
   const notice = farmNotification({ ...saleEvent, items }, "Sari", recordedAt);
-  assert.match(notice.message, /SKM: 20 butir, 0,3 kg, 2 krat\nSKM Baru: 0 butir, 0 kg, 0 krat\nBentes: 10 butir \(perkiraan\), 0,6 kg, 0 krat\nJumlah: 30 butir \(perkiraan\), 0,9 kg, 2 krat/);
+  assert.match(notice.message, /Telur Baru: 20 butir, 0,3 kg, 2 krat\nBentes: 10 butir \(perkiraan\), 0,6 kg, 0 krat\nJumlah: 30 butir \(perkiraan\), 0,9 kg, 2 krat/);
   assert.equal(notice.message.match(/Dibayar: Rp40\.000/g)?.length, 1);
   assert.equal(notice.message.match(/Sisa tagihan: Rp49\.400/g)?.length, 1);
 });
@@ -108,14 +108,15 @@ test("warehouse return and additions keep existing titles and show actual delta 
     assert.equal(notice.title, title);
     assert.match(notice.message, /Tercatat: 09\/11\/2026 08:15:30 WIB/);
     assert.match(notice.message, /Jumlah: 0 butir, 0 kg, 2 krat\nGudang: Sudah masuk$/);
-    assert.doesNotMatch(notice.message, /Tanggal panen/);
+    assert.match(notice.message, /Telur Baru: 0 butir, 0 kg, 2 krat/);
+    assert.doesNotMatch(notice.message, /Tanggal panen|SKM/);
   }
 });
 
 test("price notice has actor, saved/effective exact times, shared good price and explicit free bentes", () => {
   assert.deepEqual(priceNotification({ good_price: 28000, cracked_price: 0, created_at: recordedAt, effective_at: "2026-11-10T09:30:05+07:00" }, "Amalia Safira"), {
     title: "Harga telur diperbarui",
-    message: "Amalia memperbarui harga telur.\nDisimpan: 09/11/2026 08:15:30 WIB\nMulai berlaku: 10/11/2026 09:30:05 WIB\nTelur Bagus (SKM dan SKM Baru): Rp28.000/kg\nTelur Bentes: Gratis (Rp0/kg)",
+    message: "Amalia memperbarui harga telur.\nDisimpan: 09/11/2026 08:15:30 WIB\nMulai berlaku: 10/11/2026 09:30:05 WIB\nTelur Baru: Rp28.000/kg\nTelur Bentes: Gratis (Rp0/kg)",
   });
 });
 

@@ -37,7 +37,7 @@ import {
 } from "@/lib/export";
 import { adjustmentMethodLabel, categoryLabel, methodLabel } from "./ModuleUI";
 import { inReportRange, reportRange, reportRangeError, type ReportPreset } from "@/lib/report-range";
-import { NEW_EGG_TYPES, canonicalEggType, eggTypeLabel } from "@/lib/egg-types";
+import { NEW_EGG_TYPES, WAREHOUSE_EGG_TYPES, canonicalEggType, eggTypeLabel, warehouseEggLabel } from "@/lib/egg-types";
 import { eggSummaryRows, saleInvoiceTotals, summarizeEggTypes } from "@/lib/egg-report";
 import styles from "./Reports.module.css";
 
@@ -59,9 +59,12 @@ export default function Reports() {
   const saleItems = sales.flatMap(sale => sale.items);
   const harvestSummary = summarizeEggTypes(production);
   const saleSummary = summarizeEggTypes(saleItems);
-  const summaryTypes = NEW_EGG_TYPES;
-  const currentStockTypes = NEW_EGG_TYPES;
-  const closingStockRows = NEW_EGG_TYPES.map(type => ({ type, stock: closingEggStock(state, type, to) }));
+  const closingStockRows = WAREHOUSE_EGG_TYPES.map(type => ({ type, stock: closingEggStock(state, type, to) }));
+  const harvestRows = NEW_EGG_TYPES.map(type => ({ label: eggTypeLabel(type), ...harvestSummary.byType[type] }));
+  const saleRows = [
+    { label: warehouseEggLabel("skm"), ...saleSummary.bagus },
+    { label: warehouseEggLabel("cracked"), ...saleSummary.byType.cracked },
+  ];
   const employee = (id: string) =>
     state.users.find((u) => u.id === id)?.name || "Karyawan";
   const tables: ReportTable[] = [
@@ -99,12 +102,12 @@ export default function Reports() {
     {
       name: "Penjualan per jenis",
       columns: ["Jenis telur", "Butir", "Berat (kg)", "Krat", "Omzet (Rp)"],
-      rows: eggSummaryRows(saleItems, true),
+      rows: eggSummaryRows(saleItems, "sale"),
     },
     {
       name: "Rincian item penjualan",
       columns: ["Nomor nota", "Tanggal & jam (WIB)", "Karyawan", "Pelanggan", "Jenis telur", "Butir", "Berat (kg)", "Krat", "Harga transaksi (Rp/kg)", "Nilai item (Rp)"],
-      rows: sales.flatMap(sale => sale.items.map(item => [sale.number, sale.date, employee(sale.user_id), sale.customer || "Umum", eggTypeLabel(canonicalEggType(item.category)), item.eggs, item.kg, item.trays, item.unit_price, item.total])),
+      rows: sales.flatMap(sale => sale.items.map(item => [sale.number, sale.date, employee(sale.user_id), sale.customer || "Umum", warehouseEggLabel(item.category), item.eggs, item.kg, item.trays, item.unit_price, item.total])),
     },
     {
       name: "Produksi",
@@ -229,7 +232,7 @@ export default function Reports() {
           m.date,
           m.created_at,
           employee(m.user_id),
-          categoryLabel(canonicalEggType(m.category)),
+          warehouseEggLabel(m.category),
           {
             production: "Produksi",
             pickup: "Pengambilan",
@@ -250,7 +253,7 @@ export default function Reports() {
       name: "Saldo akhir gudang",
       columns: ["Tanggal saldo", "Kategori", "Butir", "Berat (kg)", "Keterangan"],
       rows: closingStockRows.map(({ type, stock }) => {
-        return [to, categoryLabel(type), stock?.eggs ?? "—", stock?.kg ?? "—",
+        return [to, warehouseEggLabel(type), stock?.eggs ?? "—", stock?.kg ?? "—",
           !stock ? "Riwayat stok pada tanggal ini belum lengkap." : to === today() ? "Saldo berjalan hari ini (WIB)" : "Saldo pada akhir hari (WIB)"];
       }),
     }, {
@@ -264,7 +267,7 @@ export default function Reports() {
       rows: (state.stock_movements ?? [])
         .filter(m => m.kind === "reconcile" && inRange(m.date))
         .map(m => [
-          m.created_at, employee(m.user_id), categoryLabel(canonicalEggType(m.category)), adjustmentMethodLabel(m.method),
+          m.created_at, employee(m.user_id), m.warehouse_pool ? warehouseEggLabel(m.category) : eggTypeLabel(canonicalEggType(m.category)), adjustmentMethodLabel(m.method),
           m.expected?.eggs ?? "—", m.eggs, m.physical?.eggs ?? "—",
           m.expected?.kg ?? "—", m.kg, m.physical?.kg ?? "—",
           m.expected?.trays ?? "—", m.physical?.trays === undefined ? "—" : m.trays, m.physical?.trays ?? "—",
@@ -273,9 +276,9 @@ export default function Reports() {
     }] : [{
       name: "Stok saat ini",
       columns: ["Waktu pencatatan WIB", "Kategori", "Butir", "Berat (kg)"],
-      rows: currentStockTypes.map(c => {
+      rows: WAREHOUSE_EGG_TYPES.map(c => {
         const stock = eggStock(state, c);
-        return [new Date().toISOString(), categoryLabel(c), stock.eggs, stock.kg];
+        return [new Date().toISOString(), warehouseEggLabel(c), stock.eggs, stock.kg];
       }),
     }]),
   ];
@@ -406,7 +409,7 @@ export default function Reports() {
         Target dibandingkan dengan omzet pada periode yang dipilih.
       </p>
       <p className="report-caption">{REPORT_TIME_NOTE}</p>
-      <p className="report-caption">Subtotal bagus menjumlahkan SKM dan SKM Baru. Catatan telur bagus lama termasuk SKM. Pembayaran dan piutang dihitung sekali per nota; harga transaksi lama tetap tersimpan.</p>
+      <p className="report-caption">Di gudang, telur SKM dan SKM Baru digabung menjadi Telur Baru.</p>
       <div className="report-stats">
         <div className="metric-card">
           <p>Omzet penjualan</p>
@@ -442,27 +445,34 @@ export default function Reports() {
           <small>{usages.length} pencatatan pemakaian</small>
         </div>
       </div>
-      <section className={`panel ${styles.typeSummary}`} aria-label="Ringkasan tiap jenis telur">
-        <div className="panel-header"><div><h3>Ringkasan tiap jenis telur</h3><p>Hasil panen dan penjualan pada periode yang dipilih.</p></div></div>
-        <div className={styles.compactSummary}>
-          {[
-            ...summaryTypes.map(type => ({ label: eggTypeLabel(type), harvest: harvestSummary.byType[type], sale: saleSummary.byType[type] })),
-            { label: "Subtotal bagus (SKM + SKM Baru)", harvest: harvestSummary.bagus, sale: saleSummary.bagus },
-            { label: "Total seluruh telur", harvest: harvestSummary.total, sale: { ...saleSummary.total, amount: total } },
-          ].map(row => <div key={row.label} className={styles.compactType}>
-            <h4>{row.label}</h4>
-            <dl><div><dt>Panen</dt><dd>{number(row.harvest.eggs, 0)} butir <span>{number(row.harvest.kg, 3)} kg</span></dd></div><div><dt>Terjual</dt><dd>{number(row.sale.kg, 3)} kg <span>{money(row.sale.amount)}</span></dd></div></dl>
-          </div>)}
-        </div>
-        <div className={`table-responsive ${styles.summaryTable}`}><table className="table farm-table">
-          <thead><tr><th>Jenis telur</th><th className="text-end">Panen (butir)</th><th className="text-end">Panen (kg)</th><th className="text-end">Terjual (kg)</th><th className="text-end">Omzet</th></tr></thead>
-          <tbody>{summaryTypes.map(type => <tr key={type}><td>{eggTypeLabel(type)}</td><td className="text-end">{number(harvestSummary.byType[type].eggs, 0)}</td><td className="text-end">{number(harvestSummary.byType[type].kg, 3)}</td><td className="text-end">{number(saleSummary.byType[type].kg, 3)}</td><td className="text-end">{money(saleSummary.byType[type].amount)}</td></tr>)}</tbody>
-          <tfoot>
-            <tr><th>Subtotal bagus (SKM + SKM Baru)</th><td className="text-end">{number(harvestSummary.bagus.eggs, 0)}</td><td className="text-end">{number(harvestSummary.bagus.kg, 3)}</td><td className="text-end">{number(saleSummary.bagus.kg, 3)}</td><td className="text-end">{money(saleSummary.bagus.amount)}</td></tr>
-            <tr><th>Total seluruh telur</th><td className="text-end">{number(harvestSummary.total.eggs, 0)}</td><td className="text-end">{number(harvestSummary.total.kg, 3)}</td><td className="text-end">{number(saleSummary.total.kg, 3)}</td><td className="text-end">{money(total)}</td></tr>
-          </tfoot>
-        </table></div>
-      </section>
+      {[
+        { name: "Panen per jenis", rows: harvestRows, total: harvestSummary.total, showRevenue: false },
+        { name: "Penjualan per jenis", rows: saleRows, total: saleSummary.total, showRevenue: true },
+      ].map(group => (
+        <section key={group.name} className={`panel ${styles.typeSummary}`} aria-label={group.name}>
+          <div className="panel-header"><h3>{group.name}</h3></div>
+          <div className="table-responsive">
+            <table className="table farm-table">
+              <thead><tr>
+                <th>Jenis telur</th><th className="text-end">Butir</th><th className="text-end">Berat (kg)</th>
+                {group.showRevenue && <th className="text-end">Omzet</th>}
+              </tr></thead>
+              <tbody>{group.rows.map(row => (
+                <tr key={row.label}>
+                  <th scope="row">{row.label}</th><td className="text-end">{number(row.eggs, 0)}</td>
+                  <td className="text-end">{number(row.kg, 3)}</td>
+                  {group.showRevenue && <td className="text-end">{money(row.amount)}</td>}
+                </tr>
+              ))}</tbody>
+              <tfoot><tr>
+                <th scope="row">Total</th><td className="text-end">{number(group.total.eggs, 0)}</td>
+                <td className="text-end">{number(group.total.kg, 3)}</td>
+                {group.showRevenue && <td className="text-end">{money(total)}</td>}
+              </tr></tfoot>
+            </table>
+          </div>
+        </section>
+      ))}
       <section className="panel mb-4">
         <div className="panel-header">
           <div>

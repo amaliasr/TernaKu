@@ -534,7 +534,7 @@ try {
         $counted=$expected; if($cat==='skm'){ $counted['eggs']-=2; $counted['kg']=round($counted['kg']-0.12,3); }
         $physical[]=['category'=>$cat,'expected'=>$expected,'physical'=>$counted];
     }
-    $op=['items'=>$physical,'reason'=>'Pecah saat dipindah ke rak'];
+    $op=['warehouse_pool'=>true,'items'=>$physical,'reason'=>'Pecah saat dipindah ke rak'];
     cmd('stock.reconcile',$op,$e,403);
     $bad=$op; $bad['items'][1]['physical']['kg']=0; cmd('stock.reconcile',$bad,$a,422);
     $bad=$op; $bad['items'][1]['expected']['kg']+=1; cmd('stock.reconcile',$bad,$a,409);
@@ -548,7 +548,7 @@ try {
     check($prior['trays'] === $s['inventory']['skm']['trays'], 'older counts without trays keep warehouse trays intact');
     $repacked = $prior;
     $repacked['trays'] += 3;
-    $oneCategory = ['method' => 'add', 'items' => [['category' => 'skm', 'expected' => $prior, 'physical' => $repacked]], 'reason' => 'Telur dikemas ulang di gudang'];
+    $oneCategory = ['warehouse_pool'=>true,'method' => 'add', 'items' => [['category' => 'skm', 'expected' => $prior, 'physical' => $repacked]], 'reason' => 'Telur dikemas ulang di gudang'];
     $beforeRejected = businessSnapshot();
     cmd('stock.reconcile', $oneCategory, $e, 403);
     cmd('stock.reconcile', array_replace($oneCategory, ['reason' => ' ']), $a, 422);
@@ -578,7 +578,7 @@ try {
     $beforeConflict = businessSnapshot();
     cmd('stock.reconcile', $stale, $a, 409);
     check($beforeConflict === businessSnapshot(), 'a stale tray balance rejects the whole count including the other category');
-    $decrease = ['method' => 'subtract', 'items' => [['category' => 'skm', 'expected' => $repacked, 'physical' => $prior]], 'reason' => 'Krat kosong sudah dikeluarkan'];
+    $decrease = ['warehouse_pool'=>true,'method' => 'subtract', 'items' => [['category' => 'skm', 'expected' => $repacked, 'physical' => $prior]], 'reason' => 'Krat kosong sudah dikeluarkan'];
     $afterRemoval = cmd('stock.reconcile', $decrease, $a);
     $movement = first($afterRemoval, 'stock_movements', fn($m) => $m['notes'] === $decrease['reason']);
     check($afterRemoval['inventory']['skm'] === $prior && $movement['method'] === 'subtract' && $movement['trays'] === -3,
@@ -605,7 +605,7 @@ try {
     check($reduced['inventory']['cracked'] === $measured, 'large decimal balances round-trip through HTTP, PDO, and the stock ledger');
     $warehouseStock=['skm'=>['eggs'=>50,'kg'=>5,'trays'=>2],'cracked'=>['eggs'=>20,'kg'=>2,'trays'=>1]];
     $counts=[]; foreach($warehouseStock as $category=>$quantity) $counts[]=['category'=>$category,'expected'=>$reduced['inventory'][$category],'physical'=>$quantity];
-    cmd('stock.reconcile',['items'=>$counts,'reason'=>'Hitung persediaan sebelum penjualan gudang'],$a);
+    cmd('stock.reconcile',['warehouse_pool'=>true,'items'=>$counts,'reason'=>'Hitung persediaan sebelum penjualan gudang'],$a);
     $beforeWarehouse=req('/bootstrap?compact=1',[],$e,'GET');
     $items=[
         ['category'=>'skm','eggs'=>10,'kg'=>1,'trays'=>1],
@@ -672,7 +672,7 @@ try {
     $target=['skm'=>['eggs'=>27,'kg'=>0.9,'trays'=>0],'cracked'=>['eggs'=>7,'kg'=>0.5,'trays'=>0]];
     $counts=[];
     foreach($target as $category=>$quantity) $counts[]=['category'=>$category,'expected'=>$afterRace['inventory'][$category],'physical'=>$quantity];
-    cmd('stock.reconcile',['items'=>$counts,'reason'=>'Hitung sebelum uji penjualan berdasarkan berat'],$a);
+    cmd('stock.reconcile',['warehouse_pool'=>true,'items'=>$counts,'reason'=>'Hitung sebelum uji penjualan berdasarkan berat'],$a);
     $weighed=array_replace($warehousePayload,['items'=>[
         ['category'=>'skm','kg'=>0.2],
         ['category'=>'cracked','kg'=>0.25,'eggs'=>null],

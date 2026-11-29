@@ -154,9 +154,11 @@ class FarmService {
         $push->broadcast(['type'=>'farm.activity','id'=>$eventId,'tag'=>'farm-'.$eventId,'activity'=>$activity,'title'=>$title,'body'=>$message,'url'=>'/'],$recipients);
     }
     private function movement(string $kind,array $record,array $q,string $notes='',?string $date=null): array {
-        return $this->insert('stock_movement',['date'=>$date ?? $record['date'],'created_at'=>$this->now(),'user_id'=>$record['user_id'],'category'=>$record['category'],'kind'=>$kind,'reference_id'=>$record['id'],'eggs'=>$q['eggs'],'kg'=>$q['kg'],'trays'=>$q['trays'],'notes'=>$notes]);
+        $category=EggTypes::warehouseCategory($record['category']);
+        return $this->insert('stock_movement',['date'=>$date ?? $record['date'],'created_at'=>$this->now(),'user_id'=>$record['user_id'],'category'=>$category,'warehouse_pool'=>true,'kind'=>$kind,'reference_id'=>$record['id'],'eggs'=>$q['eggs'],'kg'=>$q['kg'],'trays'=>$q['trays'],'notes'=>$notes]);
     }
     private function stock(string $key, int $eggs, float $kg, int $trays = 0, bool $requireTrays = false): void {
+        if(str_starts_with($key,'egg:')) $key='egg:'.EggTypes::warehouseCategory(substr($key,4));
         $r=$this->query('SELECT eggs,kg,trays FROM stock WHERE stock_key=? FOR UPDATE',[$key])->fetch(PDO::FETCH_ASSOC);
         if (!$r) throw new ApiProblem('Stok tidak ditemukan.',404);
         $newEggs=(int)$r['eggs']+$eggs; $newKg=round((float)$r['kg']+$kg,3); $newTrays=(int)$r['trays']+$trays;
@@ -383,17 +385,39 @@ class FarmService {
         $sql='SELECT stock_key,eggs,kg,trays FROM stock'.($eggsOnly?" WHERE stock_key IN ('egg:good','egg:cracked','egg:skm','egg:skm_new')":'');
         foreach($this->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $stock) {
             $key=$stock['stock_key'];
-            if(str_starts_with($key,'egg:')) $balances['inventory'][substr($key,4)]=['eggs'=>(int)$stock['eggs'],'kg'=>(float)$stock['kg'],'trays'=>(int)$stock['trays']];
-            else $balances['feed_inventory'][substr($key,5)]=(float)$stock['kg'];
+            if(str_starts_with($key,'egg:')) {
+                $category=EggTypes::warehouseCategory(substr($key,4));
+                $balance=&$balances['inventory'][$category];
+                $balance['eggs']+=(int)$stock['eggs'];
+                $balance['kg']=round($balance['kg']+(float)$stock['kg'],3);
+                $balance['trays']+=(int)$stock['trays'];
+                unset($balance);
+            } else $balances['feed_inventory'][substr($key,5)]=(float)$stock['kg'];
         }
         return $balances;
+    }
+    /** Move existing split balances under the same transaction and lock as the next egg write.
+     * This changes only their storage key. Historical warehouse flows already account for them.
+     */
+    private function consolidateWarehouseStock(): void {
+        $source=$this->query("SELECT stock_key,eggs,kg,trays FROM stock
+            WHERE stock_key IN ('egg:skm_new','egg:good') AND (eggs<>0 OR kg<>0 OR trays<>0) FOR UPDATE")->fetchAll(PDO::FETCH_ASSOC);
+        foreach($source as $row) {
+            $q=[$row['eggs'],$row['kg'],$row['trays']];
+            $updated=$this->query("UPDATE stock SET eggs=eggs+?, kg=kg+CAST(? AS DECIMAL(15,3)), trays=trays+?
+                WHERE stock_key='egg:skm' AND eggs<=9223372036854775807-CAST(? AS SIGNED)
+                  AND kg<=999999999999.999-CAST(? AS DECIMAL(15,3)) AND trays<=9223372036854775807-CAST(? AS SIGNED)",array_merge($q,$q));
+            if($updated->rowCount()!==1) throw new ApiProblem('Saldo Telur Baru gabungan tidak dapat disimpan. Periksa stok gudang.',409);
+            $this->query('UPDATE stock SET eggs=0,kg=0,trays=0 WHERE stock_key=?',[$row['stock_key']]);
+        }
+        if($source) $this->audit('stock.pool','Menggabungkan saldo gudang lama ke Telur Baru',$source,['stock_key'=>'egg:skm']);
     }
     private function warehouseSaleMovements(array $sale,array $beforeItems,string $kind,string $notes,?string $date=null): array {
         // Reconcile old and new quantities per category; repeated lines can have different prices.
         $deltas=[]; $ids=[];
         foreach([1=>$beforeItems,-1=>$sale['items']] as $direction=>$items) {
             foreach($items as $item) {
-                $category=$item['category'];
+                $category=EggTypes::warehouseCategory($item['category']);
                 $delta=$deltas[$category]??['eggs'=>0,'kg'=>0,'trays'=>0];
                 foreach($delta as $field=>$value) $delta[$field]=$value+$direction*$item[$field];
                 $delta['kg']=round($delta['kg'],3);
@@ -529,6 +553,9 @@ class FarmService {
                 throw new ApiProblem('Isi stok tercatat dan hasil hitung fisik.');
             }
             $category = $this->enum($row, 'category', EggTypes::ALL);
+            if($category!=='cracked' && (($payload['warehouse_pool']??null)!==true || $category!=='skm')) {
+                throw new ApiProblem('Muat ulang aplikasi, lalu hitung SKM dan SKM Baru bersama sebagai Telur Baru.',409);
+            }
             if (isset($counts[$category])) throw new ApiProblem('Kategori telur tidak boleh berulang.');
             $expected = $this->countedEggStock($row['expected']);
             $physical = $this->countedEggStock($row['physical']);
@@ -571,7 +598,7 @@ class FarmService {
                 $physical['eggs'], number_format($physical['kg'], 3, '.', ''), $physical['trays'] ?? null, 'egg:'.$category,
             ]);
             $this->insert('stock_movement', $count + [
-                'kind' => 'reconcile', 'method' => $method, 'reference_id' => $reference, 'date' => $date, 'created_at' => $date,
+                'kind' => 'reconcile', 'method' => $method, 'warehouse_pool' => true, 'reference_id' => $reference, 'date' => $date, 'created_at' => $date,
                 'user_id' => $this->actor['id'], 'eggs' => $eggs, 'kg' => $kg, 'trays' => $trays, 'notes' => $reason,
             ]);
         }
@@ -580,28 +607,37 @@ class FarmService {
         ]);
         if($method==='add') $this->notifyFarmActivity('stock.add',['items'=>$noticeItems],$date);
     }
-    private function classifyStock(array $p): void {
-        $this->admin();
-        if(array_diff(array_keys($p),['category','eggs','kg','trays','expected_source','expected_target','reason'])) throw new ApiProblem('Kolom pemilahan stok tidak didukung.');
-        $category=$this->enum($p,'category',['skm','skm_new']); $q=$this->quantity($p); $reason=$this->reason($p);
-        $before=[];
-        foreach(['source'=>'good','target'=>$category] as $key=>$type) {
-            $input=$p['expected_'.$key]??null;
-            if(!is_array($input) || count($input)!==3 || array_diff(array_keys($input),['eggs','kg','trays'])) throw new ApiProblem('Muat ulang stok asal dan tujuan sebelum memilah.');
-            $expected=$this->countedEggStock($input);
-            $row=$this->query('SELECT eggs,kg,trays FROM stock WHERE stock_key=? FOR UPDATE',['egg:'.$type])->fetch(PDO::FETCH_ASSOC);
-            if(!$row) throw new ApiProblem('Jenis stok belum siap. Hubungi atasan.',409);
-            $actual=['eggs'=>(int)$row['eggs'],'kg'=>(float)$row['kg'],'trays'=>(int)$row['trays']];
-            if($expected!==$actual) throw new ApiProblem('Stok berubah sejak dibuka. Muat ulang sebelum memilah.',409);
-            $before[$key]=$actual;
+    private function receiveProduction(array $payload): void {
+        if(array_keys($payload)===['id']) $ids=[$this->text($payload,'id',40,true)];
+        elseif(array_keys($payload)===['ids'] && is_array($payload['ids']) && array_is_list($payload['ids'])) $ids=$payload['ids'];
+        else throw new ApiProblem('Pilih hasil panen yang akan diterima ke gudang.');
+        if(count($ids)<1 || count($ids)>2) throw new ApiProblem('Pilih hasil dari satu panen dan satu jenis stok gudang.');
+
+        $rows=[];
+        foreach($ids as $id) {
+            if(!is_string($id) || $id==='' || strlen($id)>40 || isset($rows[$id])) throw new ApiProblem('Pilihan hasil panen tidak valid.');
+            $record=$this->record('production',$id,true);
+            $this->owned($record);
+            if($this->productionStocked($record)) throw new ApiProblem('Panen ini sudah diterima ke stok.',409);
+            $rows[$id]=$record;
         }
-        $this->stock('egg:good',-$q['eggs'],-$q['kg'],-$q['trays'],true);
-        $this->stock('egg:'.$category,$q['eggs'],$q['kg'],$q['trays']);
-        $reference=$this->id('classify'); $now=$this->now();
-        $record=['id'=>$reference,'date'=>$now,'user_id'=>$this->actor['id']];
-        $this->movement('classify_out',$record+['category'=>'good'],['eggs'=>-$q['eggs'],'kg'=>-$q['kg'],'trays'=>-$q['trays']],$reason,$now);
-        $this->movement('classify_in',$record+['category'=>$category],$q,$reason,$now);
-        $this->audit('stock.classify','Memilah stok bagus lama menjadi '.EggTypes::LABELS[$category].': '.$reason,$before,['id'=>$reference,'source'=>'good','category'=>$category,'quantity'=>$q,'reason'=>$reason]);
+        $first=reset($rows);
+        $bucket=EggTypes::warehouseCategory($first['category']);
+        $receivedAt=$this->now();
+        foreach($rows as $record) {
+            if(count($rows)>1 && (empty($first['harvest_id']) || ($record['harvest_id']??null)!==$first['harvest_id']
+                || $record['user_id']!==$first['user_id'] || EggTypes::warehouseCategory($record['category'])!==$bucket)) {
+                throw new ApiProblem('Pilih hasil dari satu panen dan satu jenis stok gudang.');
+            }
+            $before=$record;
+            $record['stocked_at']=$receivedAt;
+            $record['stocked_by']=$this->actor['id'];
+            $this->stock('egg:'.$bucket,$record['eggs'],$record['kg'],$record['trays']);
+            $this->save('production',$record);
+            $this->movement('production',$record,$record,'Penerimaan panen: '.$record['notes'],$receivedAt);
+            $this->audit('production.receive','Menerima seluruh panen ke stok',$before,$record);
+        }
+        $this->notifyFarmActivity('production.receive',['date'=>$first['date'],'items'=>array_values($rows)],$receivedAt);
     }
     private function changes(string $entity,array $changes): array {
         $allowed=['production'=>['eggs','kg','trays','notes'],'pickup'=>['eggs','kg','trays','notes','area'],'sale'=>['notes','customer','items']];
@@ -679,7 +715,9 @@ class FarmService {
         try {
             // A short command mutex keeps cross-document invariants deterministic; stock/pickups
             // are additionally row-locked. Suitable for this farm-scale workload.
-            $this->query('SELECT version FROM command_mutex WHERE id=1 FOR UPDATE')->fetchColumn();
+            if($this->query('SELECT version FROM command_mutex WHERE id=1 FOR UPDATE')->fetchColumn()===false) {
+                throw new ApiProblem('Kunci penyimpanan belum tersedia. Hubungi admin.',503);
+            }
             $active=$this->query('SELECT * FROM users WHERE id=?',[$this->actor['id']])->fetch(PDO::FETCH_ASSOC);
             $session=$this->query('SELECT user_id FROM tokens WHERE token_hash=? AND user_id=? AND expires_at>NOW() AND created_at>DATE_SUB(NOW(),INTERVAL 90 DAY)',[$this->authTokenHash,$this->actor['id']])->fetchColumn();
             if(!$session || !$active || !$active['active'] || $active['deleted_at']!==null || ($this->registrationRecord($this->actor['id'])['status']??'approved')!=='approved') throw new ApiProblem('Sesi berakhir atau akun tidak aktif. Silakan masuk kembali.',401);
@@ -694,6 +732,8 @@ class FarmService {
                 }
             }
             // Replay keys remain bound to the exact original frozen payload, before alias normalization.
+            if(in_array($action,['production.create','production.receive','pickup.create','pickup.return','sale.create',
+                'stock.reconcile','stock_check.review','correction.apply','correction.review'],true)) $this->consolidateWarehouseStock();
             $this->dispatch($action,EggTypes::normalizeCommand($action,$p));
             if($this->commandResult!==null) {
                 $this->commandResult['request_id']=$requestId;
@@ -766,21 +806,13 @@ class FarmService {
                 $this->reconcileStock($p);
                 break;
             case 'stock.classify':
-                $this->classifyStock($p);
-                break;
+                $this->admin();
+                throw new ApiProblem('Stok telur bagus sudah digabung menjadi Telur Baru. Muat ulang gudang.',409);
             case 'production.receive':
-                if(array_diff(array_keys($p),['id'])) throw new ApiProblem('Penerimaan stok harus mencakup seluruh panen.');
-                $r=$this->record('production',$this->text($p,'id',40,true),true); $this->owned($r);
-                if($this->productionStocked($r)) throw new ApiProblem('Panen ini sudah diterima ke stok.',409);
-                $before=$r; $r['stocked_at']=$this->now(); $r['stocked_by']=$this->actor['id'];
-                $q=['eggs'=>$r['eggs'],'kg'=>$r['kg'],'trays'=>$r['trays']];
-                $this->stock('egg:'.$r['category'],$q['eggs'],$q['kg'],$q['trays']); $this->save('production',$r);
-                $this->movement('production',$r,$q,'Penerimaan panen: '.$r['notes'],$r['stocked_at']);
-                $this->audit($action,'Menerima seluruh panen ke stok',$before,$r);
-                $this->notifyFarmActivity($action,$r,$r['stocked_at']);
+                $this->receiveProduction($p);
                 break;
             case 'pickup.create':
-                $q=$this->quantity($p); $category=$this->enum($p,'category',EggTypes::ACTIVE);
+                $q=$this->quantity($p); $category=$this->enum($p,'category',EggTypes::WAREHOUSE);
                 $this->stock('egg:'.$category,-$q['eggs'],-$q['kg'],-$q['trays']);
                 $r=$this->insert('pickup',$q+['date'=>$this->date($p),'user_id'=>$this->actor['id'],'category'=>$category,'area'=>$this->text($p,'area',190),'notes'=>$this->text($p,'notes'),'returned_eggs'=>0,'returned_kg'=>0,'returned_trays'=>0,'created_at'=>$this->now(),'locked'=>false]);
                 $this->movement('pickup',$r,['eggs'=>-$q['eggs'],'kg'=>-$q['kg'],'trays'=>-$q['trays']],$r['notes']); $this->audit($action,'Mengambil telur untuk dijual',null,$r); break;
@@ -905,10 +937,10 @@ class FarmService {
         }
         $balances=$this->carriedQuantities($pickups);
         foreach($items as $item) {
-            $id=''; $category=$this->enum($item,'category',EggTypes::ALL); $q=$this->quantity($item,true);
+            $id=''; $category=$this->enum($item,'category',EggTypes::WAREHOUSE); $q=$this->quantity($item,true);
             if($source==='pickup') {
                 $id=trim($item['pickup_id']);
-                if($category!==$pickups[$id]['category']) throw new ApiProblem('Kategori penjualan berbeda dengan telur yang diambil.');
+                if($category!==EggTypes::warehouseCategory($pickups[$id]['category'])) throw new ApiProblem('Kategori penjualan berbeda dengan telur yang diambil.');
             }
             if(array_key_exists('is_free',$item) && !is_bool($item['is_free'])) throw new ApiProblem('Pilihan gratis tidak valid.');
             $requestedFree=$item['is_free']??false;
@@ -918,7 +950,7 @@ class FarmService {
             }
             $free=$category==='cracked' && ($requestedFree || $price['cracked_price']==0);
             $field=EggTypes::PRICE_FIELDS[$category];
-            if(!array_key_exists($field,$price)) throw new ApiProblem('Harga '.EggTypes::LABELS[$category].' belum tersedia. Minta atasan menetapkan harga sebelum menjual.');
+            if(!array_key_exists($field,$price)) throw new ApiProblem('Harga '.EggTypes::WAREHOUSE_LABELS[$category].' belum tersedia. Minta atasan menetapkan harga sebelum menjual.');
             $unit=$free?0:$price[$field]; $itemTotal=round($q['kg']*$unit);
             $out[]=$q+['id'=>$this->id('item'),'pickup_id'=>$id,'category'=>$category,'unit_price'=>$unit,'is_free'=>$free,'total'=>$itemTotal]; $total+=$itemTotal;
             if(!is_finite($total) || $total>1000000000000) throw new ApiProblem('Total transaksi maksimal Rp1.000.000.000.000.');

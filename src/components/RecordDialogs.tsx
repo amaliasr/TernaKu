@@ -14,6 +14,7 @@ import {
 import PasswordInput from "./PasswordInput";
 import { validateNewPassword } from "@/lib/account-policy";
 import { printReceipt } from "@/lib/export";
+import { warehouseEggLabel } from "@/lib/egg-types";
 import ImagePreview from "./ImagePreview";
 import PhotoUpload from "./PhotoUpload";
 import { normalizeUsername } from "@/lib/usernames";
@@ -21,7 +22,6 @@ import UsernameInput, { optionalUsernameHint, usernameHint } from "./UsernameInp
 import { InvoiceDialog, InvoiceHistory } from "./InvoiceLedger";
 import type { Pickup, Production, RecordEntity, Sale, User } from "@/lib/types";
 import {
-  categoryLabel,
   dataFrom,
   Dialog,
   errorMessage,
@@ -213,7 +213,7 @@ export function CorrectionDialog({
                   <div className="sale-line" key={item.id}>
                     <div className="d-flex justify-content-between gap-2 mb-3">
                       <strong>
-                        {index + 1}. {categoryLabel(item.category)}
+                        {index + 1}. {warehouseEggLabel(item.category)}
                       </strong>
                       <small>
                         {isFreeSaleItem(item)
@@ -350,7 +350,7 @@ export function ReturnDialog({
   return (
     <Dialog
       title="Kembalikan telur ke gudang"
-      subtitle={`${categoryLabel(pickup.category)} · ${pickup.area}`}
+      subtitle={`${warehouseEggLabel(pickup.category)} · ${pickup.area}`}
       onClose={onClose}
     >
       <form
@@ -615,7 +615,7 @@ export function SaleDetail({
           {sale.items.map((item) => (
             <li key={item.id} className="border-bottom py-3">
               <div className="d-flex justify-content-between gap-3">
-                <strong>{categoryLabel(item.category)}</strong>
+                <strong>{warehouseEggLabel(item.category)}</strong>
                 <strong>{isFreeSaleItem(item) ? "Gratis" : money(item.total)}</strong>
               </div>
               <div>{number(item.kg)} kg × {money(item.unit_price)}/kg</div>
@@ -641,7 +641,7 @@ export function SaleDetail({
               {sale.items.map((item, i) => (
                 <tr key={item.id || i}>
                   <td>
-                    {categoryLabel(item.category)}
+                    {warehouseEggLabel(item.category)}
                     {isFreeSaleItem(item) && (
                       <small className="cell-sub">Pemberian gratis</small>
                     )}

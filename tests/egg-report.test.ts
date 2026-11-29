@@ -58,12 +58,16 @@ test("mixed invoice payments and debt are counted once while type revenue uses e
   assert.equal(report.byType.cracked.amount, 0);
   assert.equal(report.byType.skm.amount, 79000);
   assert.equal(report.byType.good.amount, 0);
-  assert.equal(eggSummaryRows(invoice.items, true).at(-1)?.[4], 166000);
+  assert.deepEqual(eggSummaryRows(invoice.items, "sale"), [
+    ["Telur Baru", 51, 6, 0, 166000],
+    ["Telur Bentes", 17, 1, 0, 0],
+    ["Total seluruh telur", 68, 7, 0, 166000],
+  ]);
 });
 
-test("receipt normalizes old good to SKM while preserving every historic unit price and total", () => {
+test("receipt labels both SKM types as Telur Baru while preserving every historic unit price and total", () => {
   const rows = receiptEggRows(mixedItems);
-  assert.deepEqual(rows.map(row => row[0]), ["Telur SKM", "Telur SKM Baru", "Telur Bentes - Gratis", "Telur SKM"]);
+  assert.deepEqual(rows.map(row => row[0]), ["Telur Baru", "Telur Baru", "Telur Bentes - Gratis", "Telur Baru"]);
   assert.deepEqual(rows.map(row => row[4]), [money(27000), money(29000), "Gratis", money(25000)]);
   assert.deepEqual(rows.map(row => row[5]), [money(54000), money(87000), money(0), money(25000)]);
   assert.equal(receiptEggRows([item("cracked", 18000)])[0][0], "Telur Bentes");

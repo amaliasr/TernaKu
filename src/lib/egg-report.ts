@@ -1,5 +1,5 @@
 import type { Category, Quantity, Sale, SaleItem } from "./types";
-import { ALL_EGG_TYPES, NEW_EGG_TYPES, canonicalEggType, eggTypeLabel } from "./egg-types";
+import { ALL_EGG_TYPES, NEW_EGG_TYPES, canonicalEggType, eggTypeLabel, warehouseEggLabel } from "./egg-types";
 
 type EggRecord = Quantity & { category: Category; total?: number };
 export type EggReportCount = Quantity & { amount: number };
@@ -23,9 +23,14 @@ export function summarizeEggTypes(records: readonly EggRecord[]) {
   return { byType, bagus, total, hasLegacy: records.some(record => record.category === "good") };
 }
 
-export function eggSummaryRows(records: readonly EggRecord[], withAmount = false): (string | number)[][] {
+export function eggSummaryRows(records: readonly EggRecord[], stage: "harvest" | "sale" = "harvest"): (string | number)[][] {
   const summary = summarizeEggTypes(records);
-  const row = (label: string, q: EggReportCount) => [label, q.eggs, q.kg, q.trays, ...(withAmount ? [q.amount] : [])];
+  const row = (label: string, q: EggReportCount) => [label, q.eggs, q.kg, q.trays, ...(stage === "sale" ? [q.amount] : [])];
+  if (stage === "sale") return [
+    row(warehouseEggLabel("skm"), summary.bagus),
+    row(warehouseEggLabel("cracked"), summary.byType.cracked),
+    row("Total seluruh telur", summary.total),
+  ];
   return [
     ...NEW_EGG_TYPES.map(type => row(eggTypeLabel(type), summary.byType[type])),
     row("Subtotal bagus (SKM + SKM Baru)", summary.bagus),
@@ -39,5 +44,5 @@ export function saleInvoiceTotals(sales: readonly Sale[]) {
 }
 
 export function receiptEggLabel(item: Pick<SaleItem, "category" | "unit_price">): string {
-  return `${eggTypeLabel(canonicalEggType(item.category))}${item.category === "cracked" && item.unit_price === 0 ? " - Gratis" : ""}`;
+  return `${warehouseEggLabel(item.category)}${item.category === "cracked" && item.unit_price === 0 ? " - Gratis" : ""}`;
 }

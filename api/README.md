@@ -105,13 +105,13 @@ Untuk foto, respons API mengumumkan dukungan unggah biner melalui header `X-Tern
 
 ## Perintah
 
-Nama kolom dan struktur respons mengikuti `../src/lib/types.ts` dan `../CONTRACT.md`. ID adalah string; jenis telur `skm`/`skm_new`/`cracked`. Data bagus lama dikonversi ke SKM melalui migrasi eksplisit; permintaan lama `good` dibaca sebagai SKM setelah pemeriksaan retry. SKM dan SKM Baru tetap memiliki stok terpisah dengan satu harga telur bagus. Role `admin`/`employee`; metode pembayaran `cash`/`transfer`/`qris`/`credit`. Baca [migrasi dan kontrak jenis telur](EGG-TYPES.md) sebelum memasang versi ini.
+Nama kolom dan struktur respons mengikuti `../src/lib/types.ts` dan `../CONTRACT.md`. ID adalah string; jenis telur `skm`/`skm_new`/`cracked`. Data bagus lama dikonversi ke SKM melalui migrasi eksplisit; permintaan lama `good` dibaca sebagai SKM setelah pemeriksaan retry. SKM dan SKM Baru dicatat terpisah pada panen dan menjadi satu stok Telur Baru saat masuk gudang. Penjualan memakai harga bagus bersama. Role `admin`/`employee`; metode pembayaran `cash`/`transfer`/`qris`/`credit`. Baca [migrasi dan kontrak jenis telur](EGG-TYPES.md) sebelum memasang versi ini.
 
 | Perintah | Payload utama | Hak |
 | --- | --- | --- |
 | `production.create` | date, items[{category, eggs, kg, trays}], barn_id?, notes?, photo?, location? | Semua, satu sampai tiga jenis baru yang unik dalam satu panen |
-| `production.receive` | id | Pemilik panen/admin, menerima satu baris kategori yang masih menunggu |
-| `stock.reconcile` | items[{category, expected:{eggs,kg,trays?}, physical:{eggs,kg,trays?}}], reason | Admin, satu sampai empat jenis termasuk stok lama |
+| `production.receive` | id atau ids | Pemilik panen/admin, menerima satu kelompok Telur Baru atau Bentes dari satu panen |
+| `stock.reconcile` | warehouse_pool:true, items[{category, expected:{eggs,kg,trays?}, physical:{eggs,kg,trays?}}], reason | Admin, Telur Baru dan/atau Bentes |
 | `settings.update` | harvest_auto_stock:boolean | Admin |
 | `pickup.create` | date, category, eggs, kg, trays, area, notes | Semua, pengambil otomatis |
 | `pickup.return` | id, eggs, kg, trays, notes | Pemilik/admin |
@@ -133,8 +133,8 @@ Nama kolom dan struktur respons mengikuti `../src/lib/types.ts` dan `../CONTRACT
 | `feed.due` | id, due_date | Admin |
 | `feed.use` | date, feed_id, barn_id, quantity, notes | Semua |
 | `notification.read` | id atau id:`all` | Notifikasi sendiri |
-| `stock_check.submit` | schema_version:2, date, expected_snapshot, status, warehouse_actual?, harvest_actual?, reason? | Karyawan yang ditunjuk admin |
-| `stock_check.review` | id, decision:`approve`/`reject`, schema_version:2 untuk approve, reason? | Admin |
+| `stock_check.submit` | schema_version:3, date, expected_snapshot, status, warehouse_actual?, harvest_actual?, reason? | Karyawan yang ditunjuk admin |
+| `stock_check.review` | id, decision:`approve`/`reject`, schema_version:3 untuk approve, reason? | Admin |
 | `correction.request` | entity, id, reason, changes | Pemilik/admin |
 | `correction.apply` | entity, id, reason, changes | Admin atau produksi sendiri yang belum dikunci |
 | `correction.review` | id, approved:boolean | Admin |

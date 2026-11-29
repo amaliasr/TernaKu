@@ -37,7 +37,7 @@ import {
 } from "@/lib/domain";
 import type { Pickup, Production, Sale } from "@/lib/types";
 import { employeeHistoryWindow, employeeRecords, nextJakartaDayDelay } from "@/lib/employee-history";
-import { NEW_EGG_TYPES, eggTypePrice } from "@/lib/egg-types";
+import { WAREHOUSE_EGG_TYPES, eggTypePrice, warehouseEggLabel } from "@/lib/egg-types";
 import { notificationDateTime } from "@/lib/notification-format";
 import EntryModal from "./EntryModal";
 import type { SaleStart } from "./SaleStockSource";
@@ -214,7 +214,6 @@ export default function EmployeeWorkspace() {
       }).format(new Date(priceSync.lastSuccessAt))
     : null;
   const optionalPage = ["feed", "reports", "corrections"].includes(page);
-  const warehouseTypes = NEW_EGG_TYPES;
 
   async function reload() {
     setRefreshing(true);
@@ -295,12 +294,11 @@ export default function EmployeeWorkspace() {
           </span>
         </div>
         <div className={styles.prices} aria-live="polite" aria-atomic="true">
-          {(["skm", "cracked"] as const).map(type => <div key={type} className={type === "cracked" ? styles.crackedPrice : styles.goodPrice}>
-            <span><Egg size={17} /> {type === "skm" ? "Telur bagus" : "Telur bentes"}</span>
+          {WAREHOUSE_EGG_TYPES.map(type => <div key={type} className={type === "cracked" ? styles.crackedPrice : styles.goodPrice}>
+            <span><Egg size={17} /> {warehouseEggLabel(type)}</span>
             <strong>{eggTypePrice(price, type) === undefined ? "Belum ada" : eggTypePrice(price, type) === 0 ? "Gratis" : money(eggTypePrice(price, type)!)}
               {eggTypePrice(price, type) !== undefined && eggTypePrice(price, type)! > 0 && <small>/kg</small>}
             </strong>
-            {type === "skm" && <small className={styles.priceSubtypes}>SKM & SKM Baru</small>}
           </div>)}
         </div>
         <p
@@ -377,7 +375,7 @@ export default function EmployeeWorkspace() {
               </span>
               <span>
                 <strong>Lihat gudang</strong>
-                <small>Stok SKM, SKM Baru, dan Bentes</small>
+                <small>Stok Telur Baru dan Telur Bentes</small>
               </span>
               <ArrowRight size={22} />
             </button>
@@ -637,8 +635,8 @@ export default function EmployeeWorkspace() {
             </button>}
             <PendingHarvest />
             <div className={styles.stockCards}>
-              {warehouseTypes.map(type => {
-                const label = categoryLabel(type), stock = eggStock(state, type), good = type !== "cracked";
+              {WAREHOUSE_EGG_TYPES.map(type => {
+                const label = warehouseEggLabel(type), stock = eggStock(state, type), good = type !== "cracked";
                 return (
                 <article
                   className={good ? styles.goodStock : styles.crackedStock}
@@ -698,7 +696,7 @@ export default function EmployeeWorkspace() {
                             : styles.crackedBadge
                         }
                       >
-                        {categoryLabel(pickup.category)}
+                        {warehouseEggLabel(pickup.category)}
                       </span>
                       <small>{dateLabel(pickup.date)}</small>
                     </div>
@@ -751,7 +749,7 @@ export default function EmployeeWorkspace() {
                     <div key={row.id}>
                       <div className={styles.historyRow}>
                         <span>
-                          <strong>{categoryLabel(row.category)}</strong>
+                          <strong>{warehouseEggLabel(row.category)}</strong>
                           <small>
                             {dateLabel(row.date)} · {quantity(row.kg)} kg
                           </small>
@@ -948,7 +946,7 @@ function SaleCard({ row, ownerName, onDetail, onPayment, onCorrect }: {
     {ownerName && <p className={styles.recordOwner}>Dicatat oleh <strong>{ownerName}</strong></p>}
     <h2 className={styles.saleTotal}>{row.total === 0 ? "Gratis" : money(row.total)}</h2>
     <p>{row.customer || "Pelanggan umum"}</p>
-    <div className={styles.saleItems}>{row.items.map(item => <span key={item.id}>{categoryLabel(item.category)} · {quantity(item.kg)} kg{item.category === "cracked" && item.unit_price === 0 && " · Gratis"}</span>)}</div>
+    <div className={styles.saleItems}>{row.items.map(item => <span key={item.id}>{warehouseEggLabel(item.category)} · {quantity(item.kg)} kg{item.category === "cracked" && item.unit_price === 0 && " · Gratis"}</span>)}</div>
     {row.balance > 0 && <p className={styles.balance}>Belum dibayar: <strong>{money(row.balance)}</strong></p>}
     <div className={styles.recordButtons}>
       <button className={styles.secondaryButton} onClick={onDetail}><ReceiptText size={18} /> Lihat nota</button>

@@ -3,7 +3,7 @@
 require_once dirname(__DIR__).'/application/libraries/NotificationText.php';
 $noticeMoment='2026-11-09T03:04:05.123456Z';
 $noticePrice=['good_price'=>28000,'cracked_price'=>0,'created_at'=>$noticeMoment,'effective_at'=>'2026-11-10'];
-$noticeExpected="Amalia memperbarui harga telur.\nDisimpan: 09/11/2026 10:04:05 WIB\nMulai berlaku: 10/11/2026 00:00:00 WIB\nTelur Bagus (SKM dan SKM Baru): Rp28.000/kg\nTelur Bentes: Gratis (Rp0/kg)";
+$noticeExpected="Amalia memperbarui harga telur.\nDisimpan: 09/11/2026 10:04:05 WIB\nMulai berlaku: 10/11/2026 00:00:00 WIB\nTelur Baru: Rp28.000/kg\nTelur Bentes: Gratis (Rp0/kg)";
 check(NotificationText::price($noticePrice,'Amalia Safira')['message']===$noticeExpected,'price notice includes actor, exact saved/effective WIB time and shared/free prices');
 $noticeZone=date_default_timezone_get();
 try {
@@ -32,7 +32,7 @@ $noticeSale=['number'=>'TK-20261109-a12b34c5','date'=>'2026-11-08','total'=>8940
         ['category'=>'cracked','eggs'=>5,'kg'=>0.3,'trays'=>0],
     ]];
 $noticeSaleText=NotificationText::activity('sale.create',$noticeSale,'Amalia Safira',$noticeMoment);
-check($noticeSaleText===['title'=>'Penjualan telur','message'=>"Amalia mencatat penjualan.\nNota: TK-20261109-a12b34c5\nTransaksi: 08/11/2026\nTercatat: 09/11/2026 10:04:05 WIB\nSKM: 17 butir (perkiraan), 1 kg, 1 krat\nSKM Baru: 12 butir, 0,75 kg, 1 krat\nBentes: 5 butir, 0,3 kg, 0 krat\nJumlah: 34 butir (perkiraan), 2,05 kg, 2 krat\nTotal penjualan: Rp89.400\nDibayar: Rp40.000\nSisa tagihan: Rp49.400\nPembayaran: Sebagian | Tunai\nStok: Gudang"],'sale notice aggregates types, labels estimated eggs and separates business date, recording time and payment details');
+check($noticeSaleText===['title'=>'Penjualan telur','message'=>"Amalia mencatat penjualan.\nNota: TK-20261109-a12b34c5\nTransaksi: 08/11/2026\nTercatat: 09/11/2026 10:04:05 WIB\nTelur Baru: 29 butir (perkiraan), 1,75 kg, 2 krat\nBentes: 5 butir, 0,3 kg, 0 krat\nJumlah: 34 butir (perkiraan), 2,05 kg, 2 krat\nTotal penjualan: Rp89.400\nDibayar: Rp40.000\nSisa tagihan: Rp49.400\nPembayaran: Sebagian | Tunai\nStok: Gudang"],'sale notice aggregates types, labels estimated eggs and separates business date, recording time and payment details');
 check(!str_contains(json_encode($noticeSaleText),'RAHASIA') && !str_contains(json_encode($noticeSaleText),'data:image'),'customer, contact, notes, photos and location never enter notification text');
 $noticeFree=NotificationText::activity('sale.create',array_replace($noticeSale,['number'=>'buyer@example.com','total'=>0,'paid'=>0,'balance'=>0,'stock_source'=>'pickup','payment_method'=>'credit','payment_status'=>'paid']),'operator@example.com',$noticeMoment)['message'];
 check(str_starts_with($noticeFree,'Petugas mencatat penjualan.') && str_contains($noticeFree,'Nota: Belum tercatat') && str_contains($noticeFree,'Pembayaran: Gratis | Piutang') && str_ends_with($noticeFree,'Stok: Bawaan karyawan') && !str_contains($noticeFree,'@'),'unsafe invoice/name fields stay private; free sales and carried stock stay explicit');

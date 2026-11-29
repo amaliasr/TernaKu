@@ -144,4 +144,6 @@ test("migrated SKM receipt matches a frozen good payload only with a bounded una
   assert.equal(findSavedSale(state([migrated, ambiguous]), "employee", payload, requestId, []), null);
   const different = { ...migrated, items: [{ ...migrated.items[0], category: "skm_new" as const }] };
   assert.equal(findSavedSale(state([different]), "employee", payload, requestId, []), null);
+  const oldDraft = { ...payload, items: [{ ...payload.items[0], category: "skm_new" }] };
+  assert.equal(findSavedSale(state([migrated]), "employee", oldDraft, requestId, []), migrated);
 });

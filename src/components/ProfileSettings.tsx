@@ -199,7 +199,7 @@ export default function ProfileSettings({ onClose }: { onClose: () => void }) {
             </div>
           </fieldset>
           <div className={styles.preview} aria-label="Contoh ukuran tulisan">
-            <strong>Telur bagus</strong>
+            <strong>Telur Baru</strong>
             <span>Contoh tulisan dan angka: 28.000 / kg</span>
           </div>
           <fieldset className={styles.options}>

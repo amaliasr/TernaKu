@@ -99,7 +99,7 @@ test("warehouse activity distinguishes deferred harvest, receipt, return, and a 
   const stock = eggStock(returned, "skm");
   const adjust = (state: State, method: string, change: number) => {
     const expected = eggStock(state, "skm");
-    return executeCommand(state, "budi", "stock.reconcile", { method, reason: "Cek persediaan",
+    return executeCommand(state, "budi", "stock.reconcile", { warehouse_pool: true, method, reason: "Cek persediaan",
       items: [{ category: "skm", expected, physical: { ...expected, trays: expected.trays + change } }] }, at);
   };
   const added = adjust(returned, "add", 1);

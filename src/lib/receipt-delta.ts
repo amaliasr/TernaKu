@@ -1,5 +1,5 @@
 import type { Pickup, PickupBalance, Sale, State, StockMovement } from "./types";
-import { ALL_EGG_TYPES, emptyEggQuantities, isEggType, canonicalEggType } from "./egg-types";
+import { ALL_EGG_TYPES, warehouseQuantities, isEggType, canonicalEggType } from "./egg-types";
 
 interface ReceiptDelta {
   mode: "sale_receipt";
@@ -73,15 +73,7 @@ export function mergeReceiptDelta(state: State, delta: ReceiptDelta): State {
   // quantities locally: the same receipt may be replayed after a lost response.
   const warehouse = delta.sale.stock_source === "warehouse" && delta.inventory && delta.stock_movements;
   const movementIds = new Set(warehouse ? warehouse.map(m => m.id) : []);
-  const inventory = warehouse && delta.inventory ? { ...emptyEggQuantities(), ...delta.inventory } : undefined;
-  if (inventory) {
-    inventory.skm = {
-      eggs: inventory.skm.eggs + inventory.good.eggs,
-      kg: Math.round((inventory.skm.kg + inventory.good.kg) * 1000) / 1000,
-      trays: inventory.skm.trays + inventory.good.trays,
-    };
-    inventory.good = { eggs: 0, kg: 0, trays: 0 };
-  }
+  const inventory = warehouse && delta.inventory ? warehouseQuantities(delta.inventory) : undefined;
   return { ...state, command_result: delta.command_result,
     sales,
     ...(warehouse ? {

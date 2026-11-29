@@ -1,5 +1,5 @@
 import type { Category, FarmActivity, Price, Sale } from "./types";
-import { canonicalEggType, NEW_EGG_TYPES } from "./egg-types";
+import { canonicalEggType, NEW_EGG_TYPES, warehouseEggType } from "./egg-types";
 
 export type NotificationEggItem = { category: Category; eggs: number; kg: number; trays: number; eggs_estimated?: boolean };
 export type FarmNotificationEvent = {
@@ -52,11 +52,12 @@ const bounded = (lines: string[]) => {
   const message = lines.join("\n"), chars = Array.from(message);
   return chars.length <= 1000 ? message : chars.slice(0, 997).join("") + "...";
 };
-function quantities(items: readonly NotificationEggItem[]): string[] {
+function quantities(items: readonly NotificationEggItem[], stage: "harvest" | "warehouse"): string[] {
   const empty = () => ({ eggs: 0, grams: 0, trays: 0, estimated: false });
   const byType = { skm: empty(), skm_new: empty(), cracked: empty() }, total = empty();
   for (const item of items) {
-    const type = canonicalEggType(item.category), q = byType[type];
+    const type = stage === "harvest" ? canonicalEggType(item.category) : warehouseEggType(item.category);
+    const q = byType[type];
     if (!q) continue;
     for (const target of [q, total]) {
       target.eggs += safeNumber(item.eggs); target.grams += Math.round(safeNumber(item.kg) * 1000); target.trays += safeNumber(item.trays);
@@ -65,6 +66,7 @@ function quantities(items: readonly NotificationEggItem[]): string[] {
   }
   const line = (label: string, q: ReturnType<typeof empty>) => `${label}: ${decimal(q.eggs, 0)} butir${q.estimated ? " (perkiraan)" : ""}, ${decimal(q.grams / 1000)} kg, ${decimal(q.trays, 0)} krat`;
   const labels = { skm: "SKM", skm_new: "SKM Baru", cracked: "Bentes" };
+  if (stage === "warehouse") return [line("Telur Baru", byType.skm), line("Bentes", byType.cracked), line("Jumlah", total)];
   return [...NEW_EGG_TYPES.map(type => line(labels[type], byType[type])), line("Jumlah", total)];
 }
 function invoiceNumber(value: string): string {
@@ -80,7 +82,7 @@ export function farmNotification(event: FarmNotificationEvent, actorName: string
     const sale = event.sale;
     return { title: "Penjualan telur", message: bounded([
       `${who} mencatat penjualan.`, `Nota: ${invoiceNumber(sale.number)}`,
-      `Transaksi: ${notificationBusinessDate(sale.date)}`, recorded, ...quantities(event.items),
+      `Transaksi: ${notificationBusinessDate(sale.date)}`, recorded, ...quantities(event.items, "warehouse"),
       `Total penjualan: ${rupiah(sale.total)}`, `Dibayar: ${rupiah(sale.paid)}`, `Sisa tagihan: ${rupiah(sale.balance)}`,
       `Pembayaran: ${sale.total === 0 ? "Gratis" : paymentStatuses[sale.payment_status] || "Belum lunas"} | ${paymentMethods[sale.payment_method] || "-"}`,
       `Stok: ${sale.stock_source === "warehouse" ? "Gudang" : "Bawaan karyawan"}`,
@@ -93,12 +95,12 @@ export function farmNotification(event: FarmNotificationEvent, actorName: string
     "pickup.return": ["Telur kembali ke gudang", "mengembalikan telur ke gudang", "Sudah masuk"],
     "stock.add": ["Stok gudang bertambah", "menambah stok gudang", "Sudah masuk"],
   };
-  if (event.activity === "sale.create") return { title: "Penjualan telur", message: bounded([`${who} mencatat penjualan.`, recorded, ...quantities(event.items)]) };
+  if (event.activity === "sale.create") return { title: "Penjualan telur", message: bounded([`${who} mencatat penjualan.`, recorded, ...quantities(event.items, "warehouse")]) };
   const [title, action, status] = definitions[event.activity];
   return { title, message: bounded([
     `${who} ${action}.`,
     ...(event.activity.startsWith("production.") ? [`Tanggal panen: ${notificationBusinessDate(event.date)}`] : []),
-    recorded, ...quantities(event.items), `Gudang: ${status}`,
+    recorded, ...quantities(event.items, event.activity === "production.create" || event.activity === "production.stocked" ? "harvest" : "warehouse"), `Gudang: ${status}`,
   ]) };
 }
 
@@ -107,7 +109,7 @@ export function priceNotification(price: Pick<Price, "good_price" | "cracked_pri
     `${notificationActor(actorName)} memperbarui harga telur.`,
     `Disimpan: ${notificationDateTime(price.created_at)}`,
     `Mulai berlaku: ${formatTime(price.effective_at, "effective")}`,
-    `Telur Bagus (SKM dan SKM Baru): ${price.good_price === undefined ? "Belum diatur" : rupiah(price.good_price) + "/kg"}`,
+    `Telur Baru: ${price.good_price === undefined ? "Belum diatur" : rupiah(price.good_price) + "/kg"}`,
     `Telur Bentes: ${price.cracked_price === 0 ? "Gratis (Rp0/kg)" : rupiah(price.cracked_price) + "/kg"}`,
   ]) };
 }

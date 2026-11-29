@@ -22,7 +22,7 @@ import { resolveSaleEggs, saleEggCount } from "./sale-eggs";
 import { assignUsername, withUsernames } from "./usernames";
 import { validateAccountPassword, validateNewPassword } from "./account-policy";
 import { applyDemoStockCheck, demoStockCheckContext, recordStockAssignment } from "./stock-checks";
-import { ALL_EGG_TYPES, NEW_EGG_TYPES, canonicalEggType, emptyEggQuantities, eggTypeLabel, eggTypePrice, isEggType } from "./egg-types";
+import { ALL_EGG_TYPES, NEW_EGG_TYPES, WAREHOUSE_EGG_TYPES, canonicalEggType, emptyEggQuantities, warehouseEggLabel, warehouseEggType, warehouseQuantities, eggTypePrice, isEggType } from "./egg-types";
 import { farmNotification, priceNotification, type FarmNotificationEvent } from "./notification-format";
 
 export const money = (value: number) =>
@@ -97,10 +97,10 @@ export function activePrice(
 }
 const round = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
 const emptyQuantity = (): Quantity => ({ eggs: 0, kg: 0, trays: 0 });
-function soldQuantity(items: SaleItem[], category: Category): Quantity {
+function soldQuantity(items: SaleItem[], category: Category, pooled = false): Quantity {
   const total = emptyQuantity();
   for (const item of items) {
-    if (item.category !== category) continue;
+    if ((pooled ? warehouseEggType(item.category) : item.category) !== category) continue;
     total.eggs += item.eggs;
     total.kg += item.kg;
     total.trays += item.trays;
@@ -154,12 +154,25 @@ function rawEggStock(state: State, category: Category): Quantity {
   return stock;
 }
 export function eggStock(state: State, category?: Category): Quantity {
-  if (category === "good") return emptyQuantity();
-  const types: readonly Category[] = category === "skm" ? ["skm", "good"] : category ? [category] : ALL_EGG_TYPES;
-  return types.reduce((sum, type) => {
-    const q = rawEggStock(state, type);
-    return { eggs: sum.eggs + q.eggs, kg: round(sum.kg + q.kg), trays: sum.trays + q.trays };
-  }, emptyQuantity());
+  if (category === "good" || category === "skm_new") return emptyQuantity();
+  if (!category) {
+    const pooled = eggStock(state, "skm");
+    const bentes = eggStock(state, "cracked");
+    return { eggs: pooled.eggs + bentes.eggs, kg: round(pooled.kg + bentes.kg), trays: pooled.trays + bentes.trays };
+  }
+  if (state.inventory) return warehouseQuantities(state.inventory)[category];
+  if (category === "cracked") return rawEggStock(state, "cracked");
+  const combined = warehouseQuantities({ skm: rawEggStock(state, "skm"), skm_new: rawEggStock(state, "skm_new"), good: rawEggStock(state, "good") }).skm;
+  const movements = state.stock_movements ?? [];
+  // A pooled count (or repacking) supersedes the two previously independent tray ledgers.
+  for (let i = movements.length - 1; i >= 0; i--) {
+    const m = movements[i];
+    if (m.warehouse_pool && m.category === "skm" && m.merged_trays_after !== undefined) {
+      combined.trays = m.merged_trays_after;
+      break;
+    }
+  }
+  return combined;
 }
 /** Explicit owner policy: all formerly unclassified eggs are SKM. Monetary and
  * photo snapshots, request fingerprints, and audit evidence are not rewritten. */
@@ -169,8 +182,13 @@ export function normalizeFarmState(input: State, stamp = new Date().toISOString(
     || !!input.inventory?.good && Object.values(input.inventory.good).some(n => n !== 0)
     || input.stock_check_context && [input.stock_check_context.warehouse, input.stock_check_context.harvest].some(q => !q.skm || !q.skm_new || q.good && Object.values(q.good).some(n => n !== 0))
     || input.stock_checks?.some(c => [c.expected.warehouse, c.expected.harvest, c.warehouse_actual, c.harvest_actual].some(q => !q.skm || !q.skm_new || q.good && Object.values(q.good).some(n => n !== 0)));
-  if (!hasLegacy) return input;
-  const before = eggStock(input, "skm");
+  if (!hasLegacy) {
+    if (input.inventory?.skm_new && Object.values(input.inventory.skm_new).some(n => n !== 0)) {
+      return { ...input, inventory: warehouseQuantities(input.inventory) };
+    }
+    return input;
+  }
+  const legacyTrays = rawEggStock(input, "skm").trays + rawEggStock(input, "good").trays;
   const row = <T extends { category: Category }>(r: T): T => r.category === "good" ? { ...r, category: "skm" } : r;
   const counts = (value: State["inventory"]): NonNullable<State["inventory"]> => {
     const next = { ...emptyEggQuantities(), ...value };
@@ -181,42 +199,58 @@ export function normalizeFarmState(input: State, stamp = new Date().toISOString(
   // Each old bucket had its own physical tray counts. Continue from their sum,
   // while leaving the original counted quantities visible in historical rows.
   if (movements) for (let i = movements.length - 1; i >= 0; i--) if (movements[i].category === "skm") {
-    movements[i] = { ...movements[i], merged_trays_after: before.trays }; break;
+    if (!movements[i].warehouse_pool) movements[i] = { ...movements[i], merged_trays_after: legacyTrays };
+    break;
   }
   return { ...input,
     productions: input.productions.map(row), pickups: input.pickups.map(row),
     sales: input.sales.map(s => s.items.some(i => i.category === "good") ? { ...s, items: s.items.map(row) } : s),
     ...(movements ? { stock_movements: movements } : {}),
-    ...(input.inventory ? { inventory: counts(input.inventory) } : {}),
+    ...(input.inventory ? { inventory: warehouseQuantities(input.inventory) } : {}),
     ...(input.stock_check_context ? { stock_check_context: { ...input.stock_check_context, warehouse: counts(input.stock_check_context.warehouse), harvest: counts(input.stock_check_context.harvest) } } : {}),
     ...(input.stock_checks ? { stock_checks: input.stock_checks.map(c => ({ ...c,
       expected: { warehouse: counts(c.expected.warehouse), harvest: counts(c.expected.harvest) }, warehouse_actual: counts(c.warehouse_actual), harvest_actual: counts(c.harvest_actual),
-      ...(c.status === "pending" ? { status: "rejected" as const, migration_invalidated_at: stamp, reviewed_at: stamp, reviewed_by: null, updated_at: stamp, review_reason: "Data lama sudah menjadi SKM. Periksa ulang jumlah per jenis sebelum disetujui." } : {}),
+      ...(c.status === "pending" && c.schema_version !== 3 ? { status: "rejected" as const, migration_invalidated_at: stamp, reviewed_at: stamp, reviewed_by: null, updated_at: stamp, review_reason: "Data lama sudah menjadi SKM. Periksa ulang jumlah per jenis sebelum disetujui." } : {}),
     })) } : {}),
   };
 }
 export function allEggStock(state: State): Record<Category, Quantity> {
   const quantities = emptyEggQuantities();
-  for (const c of ALL_EGG_TYPES) quantities[c] = eggStock(state, c);
+  for (const c of WAREHOUSE_EGG_TYPES) quantities[c] = eggStock(state, c);
   return quantities;
 }
 /** Farm-wide history needs the full admin ledger: undo movements after the WIB day.
  * This preserves opening stock and posts deferred receipts on their actual receipt day. */
 export function closingEggStock(state: State, category: Category, day: string, currentDay = today()): Pick<Quantity, "eggs" | "kg"> | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > currentDay) return null;
-  if (category === "good") return { eggs: 0, kg: 0 };
-  state = normalizeFarmState(state);
+  if (category === "good" || category === "skm_new") return { eggs: 0, kg: 0 };
   const { eggs, kg } = eggStock(state, category);
   if (day === currentDay) return { eggs, kg };
   if (!state.stock_movements) return null;
-  const moves = state.stock_movements.filter(m => m.category === category);
-  const origins = new Set(moves.filter(m => m.kind === "pickup" || m.kind === "production" || m.kind === "sale").map(m => m.reference_id));
-  // A stock change without a ledger entry cannot safely be dated.
-  const verified = moves.some(m => m.kind === "reconcile" &&
-    (m.method === undefined || m.method === "count") && businessDate(m.date) <= day);
-  if (!verified && (state.productions.some(p => p.category === category && isProductionStocked(p) && !origins.has(p.id)) ||
-    state.pickups.some(p => p.category === category && !origins.has(p.id)) ||
-    state.sales.some(s => s.stock_source === "warehouse" && s.items.some(i => i.category === category) && !origins.has(s.id)))) return null;
+  const moves = state.stock_movements.filter(m => warehouseEggType(m.category) === category);
+  const countedThrough = new Map<Category, string>();
+  const posted = new Set<string>();
+  const pooledOrigins = new Set<string>();
+  for (const m of moves) {
+    if (m.kind === "reconcile" && (m.method === undefined || m.method === "count") && businessDate(m.date) <= day) {
+      const countDay = businessDate(m.date);
+      for (const c of ALL_EGG_TYPES) {
+        if ((m.warehouse_pool ? warehouseEggType(c) === category : c === m.category) && countDay > (countedThrough.get(c) ?? "")) {
+          countedThrough.set(c, countDay);
+        }
+      }
+    }
+    if (m.kind === "pickup" || m.kind === "production" || m.kind === "sale") {
+      if (m.warehouse_pool) pooledOrigins.add(m.reference_id);
+      else posted.add(m.reference_id + ":" + m.category);
+    }
+  }
+  // A historical count of SKM alone cannot certify missing SKM Baru movements.
+  const unverified = (id: string, origin: Category, date: string) => warehouseEggType(origin) === category &&
+    businessDate(date) > (countedThrough.get(origin) ?? "") && !posted.has(id + ":" + origin) && !pooledOrigins.has(id);
+  if (state.productions.some(p => isProductionStocked(p) && unverified(p.id, p.category, p.stocked_at || p.date)) ||
+      state.pickups.some(p => unverified(p.id, p.category, p.date)) ||
+      state.sales.some(s => s.stock_source === "warehouse" && s.items.some(i => unverified(s.id, i.category, s.date)))) return null;
   const balance = { eggs, kg };
   for (const move of moves) if (businessDate(move.date) > day) {
     balance.eggs -= move.eggs;
@@ -579,9 +613,9 @@ function completeBalance(eggs: number, kg: number): void {
 function postWarehouseSale(state: State, sale: Sale, previous: Sale | undefined, now: Date, notes: string) {
   state.stock_movements ??= [];
   const stamp = now.toISOString();
-  for (const category of ALL_EGG_TYPES) {
-    const prior = previous ? soldQuantity(previous.items, category) : emptyQuantity();
-    const next = soldQuantity(sale.items, category);
+  for (const category of WAREHOUSE_EGG_TYPES) {
+    const prior = previous ? soldQuantity(previous.items, category, true) : emptyQuantity();
+    const next = soldQuantity(sale.items, category, true);
     const eggs = prior.eggs - next.eggs;
     const kg = round(prior.kg - next.kg);
     const trays = prior.trays - next.trays;
@@ -641,7 +675,7 @@ function record(state: State, entity: unknown, id: unknown) {
   );
 }
 function checkStock(state: State): void {
-  for (const c of ALL_EGG_TYPES) {
+  for (const c of WAREHOUSE_EGG_TYPES) {
     const stock = eggStock(state, c);
     assert(
       stock.eggs >= 0 && stock.kg >= 0,
@@ -851,13 +885,17 @@ export function executeCommand(
       const method = payload.method === undefined ? "count" : payload.method;
       assert(method === "count" || method === "add" || method === "subtract", "Pilih cara penyesuaian stok.");
       const items = list(payload.items);
-      assert(items.length <= NEW_EGG_TYPES.length && new Set(items.map(item => category(item.category))).size === items.length,
+      const warehouseTypes = items.map(item => warehouseEggType(category(item.category)));
+      assert(items.length <= WAREHOUSE_EGG_TYPES.length && new Set(warehouseTypes).size === items.length,
         "Setiap kategori telur hanya boleh dihitung sekali.");
+      if (items.some(item => item.category !== "cracked" && (payload.warehouse_pool !== true || item.category !== "skm"))) {
+        throw new ApiError("Stok SKM dan SKM Baru sudah digabung. Muat ulang lalu hitung Telur Baru.", 409);
+      }
       const reason = boundedName(payload.reason, "Alasan penyesuaian", 2000);
       const reference = id("count");
       state.stock_movements ??= [];
-      const counts = items.map(item => {
-        const c = category(item.category);
+      const counts = items.map((item, index) => {
+        const c = warehouseTypes[index];
         const before = eggStock(state, c);
         const expected = stockCountQuantity(item.expected);
         const physical = stockCountQuantity(item.physical);
@@ -891,14 +929,23 @@ export function executeCommand(
       break;
     }
     case "production.receive": {
-      assert(Object.keys(payload).every((key) => key === "id"), "Penerimaan hanya membutuhkan ID panen.");
-      const production = find(state.productions, payload.id, "Panen");
-      own(user, production);
-      assert(!isProductionStocked(production), "Panen ini sudah masuk stok gudang.");
-      production.stocked_at = stamp;
-      production.stocked_by = user.id;
-      farmEvent = { activity: "production.receive", date: production.date, items: [production] };
-      detail = { after: { production_id: production.id, stocked_at: stamp, stocked_by: user.id } };
+      const ids = Object.hasOwn(payload, "ids") ? payload.ids : [payload.id];
+      assert(Object.keys(payload).length === 1 && (Object.hasOwn(payload, "id") || Object.hasOwn(payload, "ids")) &&
+        Array.isArray(ids) && ids.length >= 1 && ids.length <= 2 && ids.every(value => typeof value === "string" && value.length > 0 && value.length <= 40) &&
+        new Set(ids).size === ids.length,
+        "Pilih hasil dari satu panen untuk diterima.");
+      const records = ids.map(value => find(state.productions, value, "Panen"));
+      const first = records[0];
+      for (const p of records) {
+        own(user, p);
+        assert(!isProductionStocked(p), "Panen ini sudah masuk stok gudang.");
+        assert(records.length === 1 || (first.harvest_id && p.harvest_id === first.harvest_id && p.user_id === first.user_id &&
+          warehouseEggType(p.category) === warehouseEggType(first.category)), "Pilih satu kelompok panen dan jenis stok yang sama.");
+        p.stocked_at = stamp;
+        p.stocked_by = user.id;
+      }
+      farmEvent = { activity: "production.receive", date: first.date, items: records };
+      detail = { after: { production_id: first.id, production_ids: ids, stocked_at: stamp, stocked_by: user.id } };
       break;
     }
     case "settings.update": {
@@ -911,7 +958,7 @@ export function executeCommand(
     }
     case "pickup.create": {
       const q = quantities(payload);
-      const c = newCategory(payload.category);
+      const c = warehouseEggType(category(payload.category));
       const stock = eggStock(state, c);
       assert(
         q.eggs <= stock.eggs && q.kg <= stock.kg,
@@ -964,7 +1011,7 @@ export function executeCommand(
       const entries = list(payload.items);
       const stockGroups = new Map<string, SaleItem[]>();
       const items = entries.map((item) => {
-        const c = category(item.category);
+        const c = warehouseEggType(category(item.category));
         const count = saleEggCount(item.eggs);
         const kg = numeric(item.kg, "Berat aktual", true, false, 1_000_000);
         assert(kg >= 0.001, "Berat aktual minimal 0,001 kg.");
@@ -976,7 +1023,7 @@ export function executeCommand(
         } else {
           const p = find(state.pickups, item.pickup_id, "Pengambilan");
           assert(p.user_id === user.id, "Penjualan hanya boleh menggunakan pengambilan milik Anda.");
-          assert(c === p.category, "Kategori penjualan harus sesuai pengambilan.");
+          assert(c === warehouseEggType(p.category), "Kategori penjualan harus sesuai pengambilan.");
           pickupId = p.id;
         }
         assert(
@@ -995,7 +1042,7 @@ export function executeCommand(
           c === "cracked" &&
           (item.is_free === true || price.cracked_price === 0);
         const unit_price = is_free ? 0 : eggTypePrice(price, c);
-        assert(unit_price !== undefined, `Harga ${eggTypeLabel(c)} belum diatur oleh atasan.`);
+        assert(unit_price !== undefined, `Harga ${warehouseEggLabel(c)} belum diatur oleh atasan.`);
         const line: SaleItem = {
           id: id("item"),
           pickup_id: pickupId,
@@ -1491,7 +1538,7 @@ export function executeCommand(
         date: before ? stamp : p.date,
         created_at: stamp,
         user_id: p.user_id,
-        category: p.category,
+        category: warehouseEggType(p.category),
         kind: wasStocked ? "correction" : "production",
         reference_id: p.id,
         ...q,
@@ -1508,7 +1555,7 @@ export function executeCommand(
         date: p.date,
         created_at: stamp,
         user_id: p.user_id,
-        category: p.category,
+        category: warehouseEggType(p.category),
         kind: "pickup",
         reference_id: p.id,
         eggs: -p.eggs,
@@ -1528,7 +1575,7 @@ export function executeCommand(
           date: stamp,
           created_at: stamp,
           user_id: p.user_id,
-          category: p.category,
+          category: warehouseEggType(p.category),
           kind: "correction",
           reference_id: p.id,
           ...correction,
@@ -1545,12 +1592,22 @@ export function executeCommand(
           date: stamp,
           created_at: stamp,
           user_id: p.user_id,
-          category: p.category,
+          category: warehouseEggType(p.category),
           kind: "return",
           reference_id: p.id,
           ...q,
           notes: text(payload.notes),
         });
+    }
+  }
+  const newMovements = state.stock_movements.slice(input.stock_movements?.length ?? 0);
+  if (newMovements.length) {
+    const trays = allEggStock(input);
+    for (const movement of newMovements) {
+      const c = warehouseEggType(movement.category);
+      movement.warehouse_pool = true;
+      trays[c].trays = movement.physical?.trays ?? Math.max(0, trays[c].trays + movement.trays);
+      movement.merged_trays_after = trays[c].trays;
     }
   }
   if (farmEvent) {

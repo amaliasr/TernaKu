@@ -89,7 +89,7 @@ export default function HarvestForm({
           {user?.name} ·{" "}
           {state.settings?.harvest_auto_stock !== false
             ? "Setelah disimpan, panen langsung masuk stok gudang."
-            : "Setelah disimpan, panen menunggu diterima di Gudang."}
+            : "Setelah disimpan, panen menunggu diterima di gudang."} Di gudang, SKM dan SKM Baru digabung sebagai Telur Baru.
         </p>
         <p>
           Isi hasil timbangan untuk setiap jenis telur. Kosongkan baris yang

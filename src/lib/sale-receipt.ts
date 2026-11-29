@@ -1,4 +1,4 @@
-import { canonicalEggType, isEggType } from "./egg-types";
+import { canonicalEggType, isEggType, warehouseEggType } from "./egg-types";
 import type { CommandPayload, Sale, State } from "./types";
 
 const text = (value: unknown) =>
@@ -28,9 +28,11 @@ function matchesPayload(sale: Sale, payload: CommandPayload, allowAlias: boolean
     const countMatches = countMissing
       ? item.eggs_estimated === true
       : item.eggs_estimated !== true && item.eggs === Number(line.eggs);
+    const categoryMatches = item.category === line.category || (allowAlias && isEggType(line.category) &&
+      (canonicalEggType(item.category) === canonicalEggType(line.category) || item.category === warehouseEggType(line.category)));
     return (
       item.pickup_id === (line.pickup_id ?? "") &&
-      (item.category === line.category || (allowAlias && isEggType(line.category) && canonicalEggType(item.category) === canonicalEggType(line.category))) &&
+      categoryMatches &&
       countMatches &&
       item.kg === Number(line.kg) &&
       item.trays === Number(line.trays ?? 0) &&
