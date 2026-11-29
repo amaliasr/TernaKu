@@ -16,6 +16,7 @@ import {
 } from "@/lib/store";
 import {
   activePrice,
+  dateLabel,
   eggStock,
   feedStock,
   money,
@@ -390,8 +391,7 @@ function SaleForm({ onSave, busy, onClose, saleStart }: FormProps) {
                     <option value="">{warehouseSale ? "Pilih jenis telur" : "Pilih persediaan Anda"}</option>
                     {available.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {warehouseEggLabel(p.category)} · {p.area} ·{" "}
-                        {number(p.balance.kg)} kg
+                        {warehouseEggLabel(p.category)} · {warehouseSale ? "" : `${p.area} · ${dateLabel(p.date, true)} · `}{number(p.balance.kg)} kg
                       </option>
                     ))}
                   </select>

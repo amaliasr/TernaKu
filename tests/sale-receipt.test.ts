@@ -5,7 +5,7 @@ import { findSavedSale } from "../src/lib/sale-receipt";
 import type { CommandPayload, Sale, State } from "../src/lib/types";
 
 const requestId = "7c880611-e636-4113-ae75-86ee97790268";
-const payload: CommandPayload = {
+const payload = {
   date: "2026-10-25T09:15:00+07:00",
   customer: "  Bu Sari  ",
   phone: "081234567890",
@@ -13,7 +13,7 @@ const payload: CommandPayload = {
   items: [{ pickup_id: "pickup-1", category: "good", eggs: 30, kg: 1.8, trays: 0 }],
   payment_method: "cash",
   paid: 50400,
-};
+} satisfies CommandPayload;
 function sale(id: string, extra: Partial<Sale> = {}): Sale {
   return {
     id,

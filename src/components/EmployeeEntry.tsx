@@ -497,19 +497,19 @@ function SaleEntry({ onSave, busy, onClose, saleStart }: Props) {
                 <span>{pickup.area}</span>
               </p>
             ) : (
-              <Field label={warehouseSale ? "Jenis telur di gudang" : "Pilih telur yang Anda bawa"}>
+              <Field label="Pilih telur yang Anda bawa">
                 <select
                   className="form-select"
                   value={pickup?.id || ""}
                   onChange={(e) =>
-                    update(item.key, warehouseSale ? "category" : "pickup_id", e.target.value)
+                    update(item.key, "pickup_id", e.target.value)
                   }
                   required
                 >
-                  <option value="">{warehouseSale ? "Pilih jenis telur" : "Pilih jenis dan pengambilan"}</option>
+                  <option value="">Pilih pengambilan</option>
                   {choices.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {warehouseEggLabel(entry.category)} · {warehouseSale ? "" : `${entry.area} · ${dateLabel(entry.date)} · `}
+                      {warehouseEggLabel(entry.category)} · {entry.area} · {dateLabel(entry.date, true)} ·{" "}
                       {quantity(entry.balance.kg)} kg
                     </option>
                   ))}
