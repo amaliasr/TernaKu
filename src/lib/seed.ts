@@ -1,6 +1,7 @@
 import { emptyState, money, today } from "./domain";
 import type { Category, State } from "./types";
 import { withUsernames } from "./usernames";
+import { warehouseEggType } from "./egg-types";
 
 export const DEMO_PASSWORD = "Demo123!";
 export const DEMO_ACCOUNTS = [
@@ -350,7 +351,8 @@ export function createDemoState(now = new Date()): State {
     date: p.date,
     created_at: p.created_at,
     user_id: p.user_id,
-    category: p.category,
+    category: warehouseEggType(p.category),
+    warehouse_pool: true,
     kind: "production" as const,
     reference_id: p.id,
     eggs: p.eggs,
@@ -364,7 +366,8 @@ export function createDemoState(now = new Date()): State {
       date: p.date,
       created_at: p.created_at,
       user_id: p.user_id,
-      category: p.category,
+      category: warehouseEggType(p.category),
+      warehouse_pool: true,
       kind: "pickup",
       reference_id: p.id,
       eggs: -p.eggs,
@@ -378,7 +381,8 @@ export function createDemoState(now = new Date()): State {
         date: `${p.date}T16:00:00+07:00`,
         created_at: `${p.date}T16:00:00+07:00`,
         user_id: p.user_id,
-        category: p.category,
+        category: warehouseEggType(p.category),
+        warehouse_pool: true,
         kind: "return",
         reference_id: p.id,
         eggs: p.returned_eggs,

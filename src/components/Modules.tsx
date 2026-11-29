@@ -50,7 +50,7 @@ import type {
 } from "@/lib/types";
 import EntryModal from "./EntryModal";
 import Prices from "./Prices";
-import { NEW_EGG_TYPES } from "@/lib/egg-types";
+import { NEW_EGG_TYPES, WAREHOUSE_EGG_TYPES, warehouseEggLabel, warehouseEggType } from "@/lib/egg-types";
 import { InvoiceDialog, InvoiceTasks } from "./InvoiceLedger";
 import ImagePreview from "./ImagePreview";
 import Avatar from "./Avatar";
@@ -220,9 +220,11 @@ function useAction() {
 function CategorySelect({
   category,
   setCategory,
+  warehouse = false,
 }: {
   category: string;
   setCategory: (value: string) => void;
+  warehouse?: boolean;
 }) {
   return (
     <select
@@ -232,15 +234,16 @@ function CategorySelect({
       onChange={(e) => setCategory(e.target.value)}
     >
       <option value="">Semua kategori</option>
-      <optgroup label="Telur Bagus"><option value="skm">Telur SKM</option><option value="skm_new">Telur SKM Baru</option></optgroup>
-      <option value="cracked">Telur Bentes</option>
+      {(warehouse ? WAREHOUSE_EGG_TYPES : NEW_EGG_TYPES).map(type =>
+        <option key={type} value={type}>{warehouse ? warehouseEggLabel(type) : categoryLabel(type)}</option>
+      )}
     </select>
   );
 }
-function CategoryPill({ category }: { category: Category }) {
+function CategoryPill({ category, warehouse = false }: { category: Category; warehouse?: boolean }) {
   return (
     <Pill tone={category === "cracked" ? "warning" : "success"}>
-      {categoryLabel(category)}
+      {warehouse ? warehouseEggLabel(category) : categoryLabel(category)}
     </Pill>
   );
 }
@@ -734,7 +737,7 @@ function StockPage({ open }: { open: OpenForm }) {
   const [returned, setReturned] = useState<Pickup | null>(null);
   const [selected, setSelected] = useState<SelectedRecord | null>(null);
   const action = useAction();
-  const stocks = NEW_EGG_TYPES.map(type => ({ type, quantity: eggStock(state, type) }));
+  const stocks = WAREHOUSE_EGG_TYPES.map(type => ({ type, quantity: eggStock(state, type) }));
   const carried = state.pickups.reduce(
     (sum, p) => sum + pickupBalance(state, p).kg,
     0,
@@ -745,7 +748,7 @@ function StockPage({ open }: { open: OpenForm }) {
     .filter(
       (p) =>
         (user?.role === "admin" || p.user_id === user?.id) &&
-        (!category || p.category === category) &&
+        (!category || warehouseEggType(p.category) === category) &&
         inRange(p.date, filters.from, filters.to) &&
         `${p.area} ${p.notes} ${userName(p.user_id)}`
           .toLowerCase()
@@ -815,7 +818,7 @@ function StockPage({ open }: { open: OpenForm }) {
   )
     .filter(
       (m) =>
-        (!category || m.category === category) &&
+        (!category || warehouseEggType(m.category) === category) &&
         (m.date
           ? inRange(m.date, filters.from, filters.to)
           : !filters.from && !filters.to) &&
@@ -839,7 +842,7 @@ function StockPage({ open }: { open: OpenForm }) {
       {action.feedback}
       <Stats
         items={[
-          ...stocks.map(({type, quantity}) => ({ label: categoryLabel(type), value: `${number(quantity.kg)} kg`,
+          ...stocks.map(({type, quantity}) => ({ label: warehouseEggLabel(type), value: `${number(quantity.kg)} kg`,
             note: `${number(quantity.eggs)} butir · ${number(quantity.trays)} krat`, icon: <Egg size={22} />, tone: type === "cracked" ? "orange" : "green" })),
           {
             label: "Sedang dibawa",
@@ -874,7 +877,7 @@ function StockPage({ open }: { open: OpenForm }) {
           </div>
         </div>
         <Filters {...filters} placeholder="Cari karyawan atau tujuan…">
-          <CategorySelect category={category} setCategory={setCategory} />
+          <CategorySelect warehouse category={category} setCategory={setCategory} />
         </Filters>
         {tab === "pickup" ? (
           rows.length ? (
@@ -903,7 +906,7 @@ function StockPage({ open }: { open: OpenForm }) {
                           </small>
                         </td>
                         <td>
-                          <CategoryPill category={p.category} />
+                          <CategoryPill warehouse category={p.category} />
                           <small className="cell-sub">{p.area}</small>
                         </td>
                         <td className="text-end">
@@ -1005,7 +1008,7 @@ function StockPage({ open }: { open: OpenForm }) {
                       </td>
                       <td>{userName(m.user)}</td>
                       <td>
-                        <CategoryPill category={m.category} />
+                      <CategoryPill warehouse category={m.category} />
                       </td>
                       <td className="text-end">
                         {m.eggs >= 0 ? "+" : ""}
@@ -2036,7 +2039,7 @@ function CorrectionsPage() {
                                   const original = state.sales
                                     .find((s) => s.id === c.record_id)
                                     ?.items.find((line) => line.id === item.id);
-                                  return `${index + 1}. ${original ? categoryLabel(original.category) : "Telur"}: ${number(item.eggs)} butir, ${number(item.kg)} kg, ${number(item.trays)} krat`;
+                                  return `${index + 1}. ${original ? warehouseEggLabel(original.category) : "Telur"}: ${number(item.eggs)} butir, ${number(item.kg)} kg, ${number(item.trays)} krat`;
                                 },
                               )
                               .join("\n")

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activePrice, allEggStock, businessDate, eggStock, emptyState, executeCommand, normalizeFarmState, pickupBalance } from "../src/lib/domain";
+import { activePrice, allEggStock, businessDate, closingEggStock, eggStock, emptyState, executeCommand, normalizeFarmState, pickupBalance } from "../src/lib/domain";
 import { ALL_EGG_TYPES, eggTypePrice, emptyEggQuantities } from "../src/lib/egg-types";
 import { demoStockCheckContext, harvestCounts } from "../src/lib/stock-checks";
 import type { CommandPayload, Price, State, StockCheck } from "../src/lib/types";
@@ -31,13 +31,18 @@ function legacyStock() {
 test("three-type harvest totals 1173 eggs and 66.3kg with one 28k Bagus price", () => {
   const s = harvested();
   assert.deepEqual(eggStock(s), { eggs: 1173, kg: 66.3, trays: 7 });
-  assert.deepEqual(eggStock(s, "skm"), { eggs: 485, kg: 28, trays: 3 });
-  assert.deepEqual(eggStock(s, "skm_new"), { eggs: 650, kg: 36, trays: 4 });
+  assert.deepEqual(eggStock(s, "skm"), { eggs: 1135, kg: 64, trays: 7 });
+  assert.deepEqual(eggStock(s, "skm_new"), { eggs: 0, kg: 0, trays: 0 });
   assert.deepEqual(eggStock(s, "good"), { eggs: 0, kg: 0, trays: 0 });
   assert.deepEqual(ALL_EGG_TYPES.map(c => eggTypePrice(activePrice(s, now), c)), [28000, 28000, 18000, 28000]);
   assert.equal(new Set(s.productions.map(p => p.harvest_id)).size, 1);
   assert.equal(s.productions[0].photo, photo);
-  assert.deepEqual(harvestCounts(s.productions, date), allEggStock(s));
+  const harvest = harvestCounts(s.productions, date);
+  for (const row of sample.items) {
+    const { category, ...quantity } = row;
+    assert.deepEqual(harvest[category as keyof typeof harvest], quantity);
+  }
+  assert.deepEqual(s.stock_movements?.map(m => m.category), ["skm", "skm", "cracked"]);
 });
 
 test("shared pricing supersedes later legacy schedules only after its WIB activation", () => {
@@ -90,7 +95,7 @@ test("price creation rejects split fields and repeated identical updates remain 
   assert.deepEqual(second.prices.at(-1) && [second.prices.at(-1)!.good_price, second.prices.at(-1)!.skm_price, second.prices.at(-1)!.skm_new_price], [28000, 28000, 28000]);
 });
 
-test("mixed warehouse sale uses shared Bagus rate, debits separate stocks and preserves its old snapshot", () => {
+test("mixed warehouse sale uses shared Bagus rate, debits the pooled stock once and preserves its old snapshot", () => {
   const source = harvested();
   const payload = { date, stock_source: "warehouse", customer: "Warung uji", photo, payment_method: "cash", paid: 40000,
     items: [{ category: "skm", kg: 1 }, { category: "skm_new", kg: 2 }, { category: "cracked", kg: 0.3 }] };
@@ -100,8 +105,12 @@ test("mixed warehouse sale uses shared Bagus rate, debits separate stocks and pr
   assert.equal(sold.sales[0].paid, 40000);
   assert.equal(sold.sales[0].balance, 49400);
   assert.deepEqual(sold.sales[0].items.map(i => i.unit_price), [28000, 28000, 18000]);
-  assert.deepEqual([eggStock(sold, "skm").kg, eggStock(sold, "skm_new").kg, eggStock(sold, "cracked").kg], [27, 34, 2]);
-  assert.throws(() => command(source, "sale.create", { ...payload, items: [{ category: "skm", eggs: 500, kg: 29 }] }, "worker"), /melebihi|cukup/);
+  assert.deepEqual([eggStock(sold, "skm").kg, eggStock(sold, "skm_new").kg, eggStock(sold, "cracked").kg], [61, 0, 2]);
+  assert.deepEqual(sold.sales[0].items.map(i => i.category), ["skm", "skm", "cracked"]);
+  assert.deepEqual(sold.stock_movements?.filter(m => m.kind === "sale").map(m => m.category), ["skm", "cracked"]);
+  const crossOrigin = command(source, "sale.create", { ...payload, items: [{ category: "skm", eggs: 500, kg: 29 }] }, "worker");
+  assert.equal(eggStock(crossOrigin, "skm").kg, 35);
+  assert.throws(() => command(source, "sale.create", { ...payload, items: [{ category: "skm", eggs: 560, kg: 35 }, { category: "skm_new", eggs: 560, kg: 30 }] }, "worker"), /melebihi|cukup/);
   const repriced = command(sold, "price.create", { ...price, good_price: 35000 });
   assert.deepEqual(repriced.sales, sold.sales);
 });
@@ -212,7 +221,7 @@ test("pending legacy stock checks become rejected and require a fresh count", ()
   assert.deepEqual(normalized.stock_checks![0].warehouse_actual.skm, { eggs: 100, kg: 6, trays: 1 });
   assert.throws(() => command(normalized, "stock_check.review", { schema_version: 2, id: "old-check", decision: "approve" }), /menunggu persetujuan/);
   const context = demoStockCheckContext(normalized, date, allEggStock(normalized));
-  const checked = command(normalized, "stock_check.submit", { schema_version: 2, date, expected_snapshot: context.snapshot, status: "confirmed" }, "worker");
+  const checked = command(normalized, "stock_check.submit", { schema_version: 3, date, expected_snapshot: context.snapshot, status: "confirmed" }, "worker");
   assert.equal(checked.stock_checks![0].status, "superseded");
   assert.equal(checked.stock_checks!.at(-1)?.status, "confirmed");
   assert.deepEqual(checked.stock_checks!.at(-1)?.warehouse_actual.good, { eggs: 0, kg: 0, trays: 0 });
@@ -223,4 +232,81 @@ test("22:00 recap remains on its WIB date until midnight", () => {
   assert.equal(businessDate("2026-11-07T23:59:59+07:00"), "2026-11-07");
   assert.equal(businessDate("2026-11-07T17:00:00Z"), "2026-11-08");
   assert.equal(businessDate("2026-11-08T00:00:00+07:00"), "2026-11-08");
+});
+
+test("manual receipt accepts both SKM harvest rows together while Bentes stays pending", () => {
+  const manual = command(fixture(), "settings.update", { harvest_auto_stock: false });
+  const pending = command(manual, "production.create", sample, "worker");
+  const [skm, newer, bentes] = pending.productions;
+  const separateHarvest = command(pending, "production.create", { date, ...sample.items[0] }, "worker");
+  for (const ids of [[skm.id, bentes.id], [skm.id, skm.id], [skm.id, separateHarvest.productions[3].id]]) {
+    assert.throws(() => command(separateHarvest, "production.receive", { ids }, "worker"));
+    assert.deepEqual(eggStock(separateHarvest), { eggs: 0, kg: 0, trays: 0 });
+  }
+  const received = command(pending, "production.receive", { ids: [skm.id, newer.id] }, "worker");
+  assert.deepEqual(eggStock(received), { eggs: 1135, kg: 64, trays: 7 });
+  assert.equal(received.productions[2].stocked_at, null);
+  assert.deepEqual(received.stock_movements?.map(m => [m.category, m.reference_id, m.warehouse_pool]), [
+    ["skm", skm.id, true], ["skm", newer.id, true],
+  ]);
+  assert.deepEqual(harvestCounts(received.productions, date), harvestCounts(pending.productions, date));
+  assert.equal(received.notifications.filter(n => n.user_id === "admin" && n.activity === "production.receive").length, 1);
+  const partial = command(pending, "production.receive", { id: skm.id }, "worker");
+  assert.throws(() => command(partial, "production.receive", { ids: [newer.id, skm.id] }, "worker"), /sudah masuk/);
+  assert.equal(partial.productions[1].stocked_at, null);
+  assert.equal(eggStock(partial, "skm").kg, 28);
+});
+
+test("old subtype tray counts are added once, then sales and physical counts use one tray balance", () => {
+  const state = harvested();
+  state.stock_movements = state.productions.map(p => ({
+    id: p.id, kind: "reconcile", method: "count", date, created_at: date, reference_id: p.id, user_id: "admin",
+    category: p.category, physical: { eggs: p.eggs, kg: p.kg, trays: p.category === "skm" ? 5 : p.trays },
+    eggs: 0, kg: 0, trays: p.category === "skm" ? 2 : 0, notes: "Sebelum digabung",
+  }));
+  assert.equal(eggStock(state, "skm").trays, 9);
+  const sold = command(state, "sale.create", { date, stock_source: "warehouse", customer: "Sari", photo, paid: 0, payment_method: "cash",
+    items: [{ category: "skm", eggs: 100, kg: 5, trays: 8 }] }, "worker");
+  const expected = eggStock(sold, "skm");
+  assert.deepEqual(expected, { eggs: 1035, kg: 59, trays: 1 });
+  const item = { category: "skm", expected, physical: { ...expected, trays: 6 } };
+  for (const payload of [{ items: [item] }, { warehouse_pool: true, items: [{ ...item, category: "skm_new" }] }]) {
+    assert.throws(() => command(sold, "stock.reconcile", { ...payload, reason: "Hitung telur lagi" }), /Muat ulang/);
+  }
+  const counted = command(sold, "stock.reconcile", { warehouse_pool: true, items: [item], reason: "Hitung semua krat di gudang" });
+  assert.deepEqual(eggStock(counted, "skm"), item.physical);
+  assert.equal(counted.stock_movements?.at(-1)?.warehouse_pool, true);
+});
+
+test("historical closing needs coverage of both source ledgers or a pooled count", () => {
+  const state = harvested();
+  const [skm, newer] = state.productions;
+  const counts = [skm, newer].map(p => ({
+    id: p.id, kind: "reconcile" as const, method: "count" as const, date, created_at: date, reference_id: "historical-count", user_id: "admin",
+    category: p.category, physical: { eggs: p.eggs, kg: p.kg, trays: p.trays }, eggs: 0, kg: 0, trays: 0, notes: "Hitungan lama",
+  }));
+  state.stock_movements = [counts[0]];
+  const closing = (s: State) => closingEggStock(s, "skm", date, "2026-11-08");
+  assert.equal(closing(state), null);
+  assert.deepEqual(closing({ ...state, stock_movements: counts }), { eggs: 1135, kg: 64 });
+  const expected = eggStock(state, "skm");
+  const counted = command(state, "stock.reconcile", { warehouse_pool: true, items: [{ category: "skm", expected, physical: expected }], reason: "Hitung kedua jenis bersama" });
+  assert.deepEqual(closing(counted), { eggs: 1135, kg: 64 });
+});
+
+test("old SKM Baru pickups sell as Telur Baru without debiting the warehouse a second time", () => {
+  const state = harvested();
+  state.pickups.push({ id: "carried", date, category: "skm_new", eggs: 50, kg: 3, trays: 1, user_id: "worker", area: "Pasar",
+    notes: "", created_at: date, locked: true, returned_eggs: 0, returned_kg: 0, returned_trays: 0 });
+  const before = eggStock(state);
+  const sold = command(state, "sale.create", { date, customer: "Warung", photo, payment_method: "cash", paid: 0,
+    items: [{ category: "skm", pickup_id: "carried", kg: 2 }] }, "worker");
+  assert.deepEqual(eggStock(sold), before);
+  assert.equal(sold.pickups[0].category, "skm_new");
+  assert.equal(sold.sales[0].items[0].category, "skm");
+  const balance = pickupBalance(sold, "carried");
+  assert.equal(balance.kg, 1);
+  const returned = command(sold, "pickup.return", { id: "carried", eggs: balance.eggs, kg: balance.kg, trays: balance.trays }, "worker");
+  assert.equal(eggStock(returned, "skm").kg, 62);
+  assert.equal(returned.stock_movements?.at(-1)?.category, "skm");
 });

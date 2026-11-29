@@ -1,16 +1,20 @@
-# Jenis telur dan satu harga telur bagus
+# Jenis telur pada panen, gudang, dan penjualan
 
-**Telur SKM** dan **Telur SKM Baru** memiliki stok masing-masing, tetapi memakai satu harga **Telur Bagus**. Telur bentes memiliki harga tersendiri dan boleh Rp0. Seluruh data bagus lama kini dianggap SKM sesuai keputusan pemilik.
+| Jenis pada panen | Stok saat masuk gudang | Jenis pada nota | Harga per kg |
+| --- | --- | --- | --- |
+| Telur SKM (`skm`) | Telur Baru (`skm`) | Telur Baru | `good_price` |
+| Telur SKM Baru (`skm_new`) | Telur Baru (`skm`) | Telur Baru | `good_price` |
+| Telur Bentes (`cracked`) | Telur Bentes (`cracked`) | Telur Bentes | `cracked_price` |
 
-| `category` | Jenis | Harga yang dipakai |
-| --- | --- | --- |
-| `skm` | Telur SKM | `good_price` |
-| `skm_new` | Telur SKM Baru | `good_price` |
-| `cracked` | Telur bentes | `cracked_price` |
+Karyawan mencatat butir, berat, dan krat per tipe panen. Saat penerimaan otomatis aktif, kedua jenis SKM langsung menambah saldo Telur Baru. Saat penerimaan manual aktif, hasil masih menunggu di daftar panen sampai diterima. Satu tombol dapat menerima dua baris SKM dari panen yang sama melalui `production.receive` dengan `{"ids":["id-skm","id-skm-baru"]}`. Permintaan memakai satu `request_id` sehingga percobaan ulang aman. Bentuk `{"id":"id-panen"}` tetap dapat digunakan. Bentes diterima tersendiri.
 
-`good` adalah alias permintaan lama untuk SKM. Saldo respons tetap memuat kunci `good` bernilai nol untuk kompatibilitas perangkat lama; kunci ini bukan total kelompok bagus. Panen dapat mencatat ketiga jenis sekaligus. Butir, kilogram, dan krat tetap terpisah.
+API menyajikan satu saldo Telur Baru. Kunci `skm_new` dan `good` pada respons inventaris bernilai nol untuk kompatibilitas bentuk data. Penjualan, pengambilan, retur, koreksi dan pemeriksaan hitung fisik memakai saldo gabungan. Nilai bentes berdiri sendiri dan harganya dapat Rp0.
 
-## Migrasi data operasional
+## Pembaruan dari gudang SKM yang sebelumnya terpisah
+
+Salin API dan frontend versi ini bersama. Pembaruan pada instalasi yang sudah memakai harga bersama tidak memerlukan perintah migrasi SQL. Sejak permintaan baca pertama, saldo gudang menjumlahkan butir, kg, dan krat dari kedua tipe SKM yang sudah berada di gudang. Perintah telur berikutnya mengonsolidasikan baris saldo dalam satu transaksi dengan kunci perintah, mencatat audit `stock.pool`, dan mengosongkan saldo asal. Percobaan ulang membaca saldo yang sudah digabung. Riwayat lama tetap menyimpan tipe asal, termasuk catatan panen, nota, snapshot harga, dan buku mutasi. Mutasi sesudah penggabungan bertanda `warehouse_pool: true`.
+
+## Migrasi historis untuk instalasi sebelum harga bersama
 
 Cadangkan database dan hentikan penulisan dari API lama selama konversi. Pastikan migrasi dasar jenis telur sudah dijalankan sehingga baris `egg:good`, `egg:skm`, `egg:skm_new`, dan `egg:cracked` tersedia. Kemudian jalankan:
 
@@ -23,7 +27,7 @@ Flag wajib karena operasi ini menyatakan seluruh data bagus lama sebagai SKM. In
 Konversi berjalan dalam satu transaksi dengan mutex perintah:
 
 - Saldo `egg:good` ditambahkan ke `egg:skm`, lalu saldo `egg:good` menjadi nol. Berat dijumlahkan dalam gram bulat untuk menjaga ketelitian tiga desimal.
-- Kategori bagus lama pada panen, pengambilan, item penjualan dan mutasi stok menjadi `skm`. Stok SKM Baru dan bentes tetap terpisah.
+- Kategori bagus lama pada panen, pengambilan, item penjualan dan mutasi stok menjadi `skm`. Pada tahap migrasi historis ini SKM Baru masih mempunyai baris saldo sendiri. API saat ini menggabungkannya ke Telur Baru sebagaimana dijelaskan di atas.
 - Hitungan bagus lama pada pemeriksaan gudang/panen dijumlahkan ke SKM. Pemeriksaan selesai mempertahankan status dan tinjauannya. Pemeriksaan pending ditolak dengan alasan sistem agar dihitung ulang.
 - Foto, nominal nota, snapshot harga satuan, pembayaran, ID dan tanggal tetap dipertahankan. Dokumen harga, antrean push, hasil retry, serta audit sebelum/sesudah yang sudah ada tidak ditulis ulang.
 
@@ -41,12 +45,10 @@ Sebelum harga bersama pertama aktif, server memeriksa record lama terbaru yang s
 
 Harga disalin ke item ketika penjualan dibuat. Perubahan kebijakan atau harga berikutnya tidak mengubah harga, total, atau pembayaran nota lama. `expected_price_id` mengikuti record yang benar-benar digunakan oleh kebijakan di atas.
 
-Setiap penyimpanan harga tetap menghasilkan ID dan notifikasi baru, termasuk nominal yang sama. Pesan baru menyebut harga Telur Bagus (SKM dan SKM Baru) serta harga bentes. Setelah harga bersama efektif, worker membatalkan antrean `price.updated` berkebijakan lama yang belum terkirim, dengan alasan `obsolete_pricing_policy`; payload dan teks aslinya tetap disimpan sebagai bukti. Sebelum harga bersama efektif, antrean lama tetap boleh dikirim. Peristiwa baru berkebijakan bersama tetap terkirim masing-masing meskipun nominalnya sama.
+Setiap penyimpanan harga tetap menghasilkan ID dan notifikasi baru, termasuk nominal yang sama. Pesan baru menyebut harga Telur Baru dan Telur Bentes. Setelah harga bersama efektif, worker membatalkan antrean `price.updated` berkebijakan lama yang belum terkirim, dengan alasan `obsolete_pricing_policy`; payload dan teks aslinya tetap disimpan sebagai bukti. Sebelum harga bersama efektif, antrean lama tetap boleh dikirim. Peristiwa baru berkebijakan bersama tetap terkirim masing-masing meskipun nominalnya sama.
 
 ## Perangkat dan draft lama
 
-API menghitung fingerprint serta mencari hasil `request_id` sebelum menormalkan alias kategori. Permintaan yang sudah tersimpan sebelum konversi mengembalikan nota yang sama dengan kategori SKM, tanpa transaksi ganda. Draft yang belum tersimpan dan masih memakai `category: "good"` disimpan sebagai SKM pada panen, pengambilan, penjualan, atau penyesuaian stok.
+API memeriksa fingerprint dan hasil `request_id` sebelum menormalkan alias kategori. Gunakan kembali payload dan ID yang sama persis saat jaringan terputus. Transaksi yang sudah tersimpan mengembalikan nota aslinya. Draf panen lama dengan `category: "good"` tersimpan sebagai SKM. Pengambilan dan penjualan membaca ketiga alias telur bagus sebagai Telur Baru. Retur dari bawaan pribadi lama juga kembali ke Telur Baru.
 
-Payload dan ID retry yang sudah dikirim harus dipertahankan persis saat jaringan terputus. Mengganti payload menjadi `skm` dengan ID lama tetap menghasilkan 409 karena fingerprint aslinya berbeda. Hitungan stok lama yang tidak cocok dengan saldo gabungan juga menghasilkan 409; muat ulang sebelum mengubah stok.
-
-Pengambilan lama sudah menjadi SKM, sehingga retur dan koreksi otomatis memakai SKM. Harga bersama tidak menggabungkan saldo SKM dan SKM Baru: kekurangan satu jenis tetap tidak boleh diambil dari jenis lain. Pemeriksaan baru tetap membutuhkan `schema_version: 2` dan empat kunci kuantitas dengan `good` nol; lihat [pemeriksaan harian](STOCK-CHECKS.md). Batas hari tetap tengah malam WIB.
+Perintah `stock.reconcile` untuk Telur Baru memakai `warehouse_pool: true` di tingkat payload dan kategori `skm`. Kirim saldo tercatat dan hitungan fisik gabungan. Permintaan hitung fisik dari aplikasi lama menghasilkan 409 agar pengguna memuat ulang gudang sebelum menyesuaikan stok. Pemeriksaan harian baru memakai `schema_version: 3`. Lihat [pemeriksaan harian](STOCK-CHECKS.md). Batas hari tetap tengah malam WIB.

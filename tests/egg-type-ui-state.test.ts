@@ -33,14 +33,17 @@ test("editable draft normalization adds old good to existing SKM once and preser
   assert.equal(invalid.good.kg, "invalid");
 });
 
-test("sale selection has three subtypes only and keeps SKM Baru stock separate", () => {
+test("sale selection offers pooled stock and validates old draft aliases against the same quantity", () => {
   const state = emptyState();
   state.inventory = { ...emptyEggQuantities(), skm: { eggs: 100, kg: 6, trays: 1 }, skm_new: { eggs: 200, kg: 12, trays: 2 }, good: { eggs: 0, kg: 0, trays: 0 } };
   const options = warehouseSaleOptions(state);
-  assert.deepEqual(options.map(row => row.category), ["skm", "skm_new"]);
+  assert.deepEqual(options.map(row => row.category), ["skm"]);
   const lines = [{ category: "skm" as const, kg: "7", eggs: "", pickup_id: "" }, { category: "skm_new" as const, kg: "1", eggs: "", pickup_id: "" }];
   const result = saleStockPreview(lines, options, "warehouse");
-  assert.equal(result.issues.has("skm"), true);
+  assert.deepEqual(options[0].balance, { eggs: 300, kg: 18, trays: 3 });
+  assert.equal(result.issues.size, 0);
+  lines[1].kg = "12";
+  assert.deepEqual([...saleStockPreview(lines, options, "warehouse").issues.keys()], ["skm"]);
   assert.equal(result.issues.has("skm_new"), false);
 });
 
@@ -55,8 +58,8 @@ test("receipt requires four balances and canonicalizes good using only the autho
   const full = { ...legacy, inventory: { ...emptyEggQuantities(), ...legacy.inventory, skm: { eggs: 30, kg: 2, trays: 1 }, skm_new: { eggs: 90, kg: 5, trays: 1 } } };
   assert.ok(isReceiptDelta(full, "employee", "request"));
   const merged = mergeReceiptDelta(state, full);
-  assert.deepEqual(merged.inventory?.skm, { eggs: 45, kg: 3, trays: 1 });
-  assert.deepEqual(merged.inventory?.skm_new, full.inventory.skm_new);
+  assert.deepEqual(merged.inventory?.skm, { eggs: 135, kg: 8, trays: 2 });
+  assert.deepEqual(merged.inventory?.skm_new, { eggs: 0, kg: 0, trays: 0 });
   assert.deepEqual(merged.inventory?.good, { eggs: 0, kg: 0, trays: 0 });
   assert.equal(merged.sales[0].items[0].category, "skm");
   assert.equal(merged.sales[0].items[0].unit_price, 28000);

@@ -11,7 +11,6 @@
 
 .pricePanel { display: flex !important; flex-direction: column; }
 .priceValues { padding: 0 20px 16px; flex: 1; }
-.sharedPriceNote { color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); line-height: 1.6; margin: 10px 0 0; }
 .priceRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; }
 .priceRow > span { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--font-scale, 1)); }
 .priceRow strong { font-size: calc(17px * var(--font-scale, 1)); text-align: right; }
@@ -25,7 +24,7 @@
 .harvestRows span { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: calc(13px * var(--font-scale, 1)); }
 .harvestRows strong { font-size: calc(15px * var(--font-scale, 1)); }
 .harvestRows small { font-size: calc(12px * var(--font-scale, 1)); font-weight: 400; }
-.harvestTypes p, .stockSubtotal { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); }
+.harvestTypes p { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); }
 .stockTypes :global(.stock-category) { font-size: calc(12px * var(--font-scale, 1)); }
 .stockTypes strong { flex-shrink: 0; font-size: calc(13px * var(--font-scale, 1)); }
 .stockTypes :global(.stock-percent) { font-size: calc(10px * var(--font-scale, 1)); }

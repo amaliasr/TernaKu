@@ -53,7 +53,7 @@ try {
     $public=json_encode($farm->bootstrap()); checkPush(!str_contains($public,$subscription['endpoint']) && !str_contains($public,$browserKeys['publicKey']) && !str_contains($public,'push_job'),'bootstrap never leaks endpoints, encryption keys, or queue');
     $result=$push->drain(); checkPush($result['sent']===2 && count($deliveries)===2 && $deliveries[0]['tag']!==$deliveries[1]['tag'],'different price IDs produce distinct notifications');
     checkPush(str_contains($deliveries[0]['body'],'Gratis') && str_contains($deliveries[0]['body'],date('d/m/Y',time()+86400)),'free bentes and future effective date are explicit');
-    checkPush(str_contains($deliveries[0]['body'],'Telur Bagus (SKM dan SKM Baru): Rp28.000/kg') && $deliveries[0]['good_price']===28000 && $deliveries[0]['skm_price']===28000 && $deliveries[0]['skm_new_price']===28000,'push snapshot uses one good-egg price and equal compatibility aliases');
+    checkPush(str_contains($deliveries[0]['body'],'Telur Baru: Rp28.000/kg') && $deliveries[0]['good_price']===28000 && $deliveries[0]['skm_price']===28000 && $deliveries[0]['skm_new_price']===28000,'push snapshot uses one good-egg price and equal compatibility aliases');
     checkPush($deliveries[0]['body']===$state['notifications'][0]['message'] && str_starts_with($deliveries[0]['body'],'Amalia memperbarui harga telur.')
         && str_contains($deliveries[0]['body'],'Disimpan: '.NotificationText::dateTime($state['prices'][0]['created_at'])),'price inbox and push share actor, saved timestamp and exactly the same complete message');
     checkPush($state['notifications'][0]['type']==='price.updated' && $state['notifications'][0]['event_id']===$deliveries[0]['id']
@@ -101,9 +101,9 @@ try {
         'items'=>[['category'=>'skm','kg'=>0.06],['category'=>'cracked','kg'=>0.12]],'payment_method'=>'cash','paid'=>0];
     $sold=$farm->command('sale.create',$sale,'activity-sale');
     $balance=$sold['inventory']['skm']; $added=$balance; $added['eggs']+=10; $added['kg']+=0.6;
-    $addition=['method'=>'add','reason'=>'RAHASIA pergudangan','items'=>[['category'=>'skm','expected'=>$balance,'physical'=>$added]]];
+    $addition=['warehouse_pool'=>true,'method'=>'add','reason'=>'RAHASIA pergudangan','items'=>[['category'=>'skm','expected'=>$balance,'physical'=>$added]]];
     $farm->command('stock.reconcile',$addition,'activity-add');
-    $farm->command('stock.reconcile',['method'=>'count','reason'=>'RAHASIA hitung ulang','items'=>[['category'=>'skm','expected'=>$added,'physical'=>$added]]],'activity-count');
+    $farm->command('stock.reconcile',['warehouse_pool'=>true,'method'=>'count','reason'=>'RAHASIA hitung ulang','items'=>[['category'=>'skm','expected'=>$added,'physical'=>$added]]],'activity-count');
     $saleId=$sold['command_result']['record_id'];
     $farm->command('correction.apply',['entity'=>'sale','id'=>$saleId,'reason'=>'RAHASIA koreksi','changes'=>['notes'=>'RAHASIA catatan']],'activity-correct');
     $deliveryStart=count($deliveries);
@@ -113,7 +113,7 @@ try {
     checkPush($kinds===['pickup.return','production.create','production.receive','sale.create','stock.add']
         && count(array_unique(array_column($activities,'tag')))===5,'each manual harvest, receipt, return, sale and addition sends once; a count or correction does not send');
     $sales=array_values(array_filter($activities,fn($d)=>$d['activity']==='sale.create'));
-    checkPush(str_contains($sales[0]['body'],'0,18 kg') && !str_contains(json_encode($activities),'RAHASIA') && !str_contains(json_encode($activities),'data:image')
+    checkPush(str_contains($sales[0]['body'],'0,18 kg') && str_contains($sales[0]['body'],'Telur Baru:') && !str_contains($sales[0]['body'],'SKM') && !str_contains(json_encode($activities),'RAHASIA') && !str_contains(json_encode($activities),'data:image')
         && str_contains($sales[0]['body'],"Total penjualan: Rp1.680\nDibayar: Rp0\nSisa tagihan: Rp1.680\nPembayaran: Belum lunas | Tunai\nStok: Gudang")
         && str_contains($sales[0]['body'],'(perkiraan)') && preg_match('/Nota: TK-\d{8}-[A-F0-9]{8}/',$sales[0]['body'])===1,'sale events contain invoice, estimated quantities, amounts and payment while excluding customer, proof and notes');
     $saleNotice=json_decode($db->query("SELECT data FROM records WHERE kind='notification' AND user_id='push_employee' AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.activity'))='sale.create'")->fetchColumn(),true);

@@ -16,7 +16,7 @@ function fixture() {
 const context = (state: State) => demoStockCheckContext(state, day, allEggStock(state));
 function submit(state: State, eggs = 105, kg = 10.5, harvestEggs = 110, harvestKg = 11) {
   const baseline = context(state), zero = { eggs: 0, kg: 0, trays: 0 };
-  return cmd(state, "checker", "stock_check.submit", { schema_version: 2, date: day, expected_snapshot: baseline.snapshot, status: "pending", warehouse_actual: { ...emptyEggQuantities(), skm: { eggs, kg, trays: 1 }, cracked: zero }, harvest_actual: { ...emptyEggQuantities(), skm: { eggs: harvestEggs, kg: harvestKg, trays: 1 }, cracked: zero }, reason: "Hasil hitung ulang di gudang" });
+  return cmd(state, "checker", "stock_check.submit", { schema_version: 3, date: day, expected_snapshot: baseline.snapshot, status: "pending", warehouse_actual: { ...emptyEggQuantities(), skm: { eggs, kg, trays: 1 }, cracked: zero }, harvest_actual: { ...emptyEggQuantities(), skm: { eggs: harvestEggs, kg: harvestKg, trays: 1 }, cracked: zero }, reason: "Hasil hitung ulang di gudang" });
 }
 test("only admin appoints eligible employees, and appointment history survives revocation", () => {
   const state = fixture();
@@ -34,25 +34,25 @@ test("assigned readers see team records with redacted identities but cannot edit
   assert.equal(scoped.users.find(u => u.id === worker.id)?.email, "");
   assert.equal(visibleState(state, { ...checker, can_check_stock: false }).productions.length, 0);
   assert.throws(() => cmd(state, "checker", "correction.apply", { entity: "production", id: state.productions[0].id, reason: "Saya memeriksa panen", changes: { eggs: 110, kg: 11 } }), /akses/);
-  assert.throws(() => cmd(state, "worker", "stock_check.submit", { schema_version: 2, date: day, expected_snapshot: context(state).snapshot, status: "confirmed" }), /petugas/);
+  assert.throws(() => cmd(state, "worker", "stock_check.submit", { schema_version: 3, date: day, expected_snapshot: context(state).snapshot, status: "confirmed" }), /petugas/);
 });
 test("approval requires corrected individual harvests and adjusts warehouse only once", () => {
   let state = submit(fixture());
   const id = state.stock_checks![0].id;
-  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 2, id, decision: "approve" }), /Perbaiki catatan panen/);
+  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 3, id, decision: "approve" }), /Perbaiki catatan panen/);
   state = cmd(state, "admin", "correction.apply", { entity: "production", id: state.productions[0].id, reason: "Disesuaikan dengan hasil pemeriksaan", changes: { eggs: 110, kg: 11, trays: 1 } });
-  state = cmd(state, "admin", "stock_check.review", { schema_version: 2, id, decision: "approve" });
+  state = cmd(state, "admin", "stock_check.review", { schema_version: 3, id, decision: "approve" });
   assert.deepEqual(eggStock(state, "skm"), { eggs: 105, kg: 10.5, trays: 1 });
   assert.equal(state.productions[0].eggs, 110);
   assert.equal(state.stock_checks![0].status, "approved");
-  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 2, id, decision: "approve" }), /menunggu/);
+  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 3, id, decision: "approve" }), /menunggu/);
 });
 test("new business movements and employee corrections cannot be approved against an old count", () => {
   const state = submit(fixture(), 105, 10.5, 100, 10), id = state.stock_checks![0].id;
   const changed = cmd(state, "worker", "production.create", { date: day, category: "skm", eggs: 10, kg: 1, trays: 0 });
-  assert.throws(() => cmd(changed, "admin", "stock_check.review", { schema_version: 2, id, decision: "approve" }), /pergerakan stok baru/);
+  assert.throws(() => cmd(changed, "admin", "stock_check.review", { schema_version: 3, id, decision: "approve" }), /pergerakan stok baru/);
   const employeeEdit = cmd(state, "worker", "correction.apply", { entity: "production", id: state.productions[0].id, reason: "Karyawan mengoreksi sendiri", changes: { eggs: 105, kg: 10.5 } });
-  assert.throws(() => cmd(employeeEdit, "admin", "stock_check.review", { schema_version: 2, id, decision: "approve" }), /pergerakan stok baru/);
+  assert.throws(() => cmd(employeeEdit, "admin", "stock_check.review", { schema_version: 3, id, decision: "approve" }), /pergerakan stok baru/);
 });
 test("rechecks retain superseded attempts and reject stale or wrong-day submissions", () => {
   let state = submit(fixture());
@@ -61,12 +61,12 @@ test("rechecks retain superseded attempts and reject stale or wrong-day submissi
   assert.equal(state.stock_checks!.length, 2);
   assert.equal(state.stock_checks![0].status, "superseded");
   assert.equal(state.stock_checks![0].replaced_by, state.stock_checks![1].id);
-  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 2, id: previous, decision: "approve" }), /menunggu/);
-  assert.throws(() => cmd(state, "checker", "stock_check.submit", { schema_version: 2, date: "2000-01-01", expected_snapshot: context(state).snapshot, status: "confirmed" }), /hari ini/);
-  assert.throws(() => cmd(state, "checker", "stock_check.submit", { schema_version: 2, date: day, expected_snapshot: "stale", status: "confirmed" }), /sudah berubah/);
-  const confirmed = cmd(fixture(), "checker", "stock_check.submit", { schema_version: 2, date: day, expected_snapshot: context(fixture()).snapshot, status: "confirmed" });
+  assert.throws(() => cmd(state, "admin", "stock_check.review", { schema_version: 3, id: previous, decision: "approve" }), /menunggu/);
+  assert.throws(() => cmd(state, "checker", "stock_check.submit", { schema_version: 3, date: "2000-01-01", expected_snapshot: context(state).snapshot, status: "confirmed" }), /hari ini/);
+  assert.throws(() => cmd(state, "checker", "stock_check.submit", { schema_version: 3, date: day, expected_snapshot: "stale", status: "confirmed" }), /sudah berubah/);
+  const confirmed = cmd(fixture(), "checker", "stock_check.submit", { schema_version: 3, date: day, expected_snapshot: context(fixture()).snapshot, status: "confirmed" });
   assert.equal(confirmed.stock_checks![0].status, "confirmed");
-  assert.throws(() => cmd(confirmed, "checker", "stock_check.submit", { schema_version: 2, date: day, expected_snapshot: context(confirmed).snapshot, status: "confirmed" }), /sudah selesai/);
+  assert.throws(() => cmd(confirmed, "checker", "stock_check.submit", { schema_version: 3, date: day, expected_snapshot: context(confirmed).snapshot, status: "confirmed" }), /sudah selesai/);
 });
 test("an admin can void an erroneous harvest with zero quantities while retaining its audit", () => {
   const original = fixture(), production = original.productions[0];
@@ -83,4 +83,30 @@ test("marking all read affects only the actor's notifications", () => {
   state.notifications = ["checker", "worker"].map(user_id => ({ id: user_id, user_id, title: "Info", message: "Panen", read: false, created_at: now.toISOString() }));
   const result = cmd(state, "checker", "notification.read", { id: "all" });
   assert.deepEqual(result.notifications.map(n => n.read), [true, false]);
+});
+
+test("a current stock check counts one warehouse pool but checks both harvest subtypes", () => {
+  const state = cmd(fixture(), "worker", "production.create", { date: day, category: "skm_new", eggs: 120, kg: 12, trays: 1 });
+  const baseline = context(state);
+  assert.equal(baseline.schema_version, 3);
+  assert.equal(baseline.warehouse.skm.eggs, 220);
+  assert.equal(baseline.warehouse.skm_new.eggs, 0);
+  assert.equal(baseline.harvest.skm.eggs, 100);
+  assert.equal(baseline.harvest.skm_new.eggs, 120);
+  const request = { schema_version: 3, date: day, expected_snapshot: baseline.snapshot, status: "pending",
+    warehouse_actual: { ...baseline.warehouse, skm: { eggs: 210, kg: 21, trays: 2 } },
+    harvest_actual: baseline.harvest, reason: "Satu kilogram pecah di gudang" };
+  assert.throws(() => cmd(state, "checker", "stock_check.submit", { ...request, schema_version: 2 }), /Muat ulang/);
+  assert.throws(() => cmd(state, "checker", "stock_check.submit", { ...request, warehouse_actual: baseline.harvest }), /Telur Baru/);
+  const pending = cmd(state, "checker", "stock_check.submit", request);
+  const review = { schema_version: 3, id: pending.stock_checks![0].id, decision: "approve" };
+  const legacy = structuredClone(pending);
+  legacy.stock_checks![0].schema_version = 2;
+  assert.throws(() => cmd(legacy, "admin", "stock_check.review", review), /hitung ulang/);
+  const rechecked = cmd(legacy, "checker", "stock_check.submit", request);
+  assert.equal(rechecked.stock_checks![0].status, "superseded");
+  const approved = cmd(pending, "admin", "stock_check.review", review);
+  assert.deepEqual(eggStock(approved, "skm"), request.warehouse_actual.skm);
+  assert.deepEqual(approved.stock_movements!.filter(m => m.kind === "reconcile").map(m => m.category), ["skm", "cracked"]);
+  assert.deepEqual(harvestCounts(approved.productions, day), baseline.harvest);
 });

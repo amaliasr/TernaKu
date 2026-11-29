@@ -1,4 +1,4 @@
-/** Leaf stock identity. `good` is unclassified legacy stock, never a pooled balance. */
+/** Harvest and historical wire identity. Warehouse operations use skm for Telur Baru. */
 export type Category = "skm" | "skm_new" | "cracked" | "good";
 export type NewEggType = Exclude<Category, "good">;
 export type Role = "admin" | "employee";
@@ -210,6 +210,8 @@ export interface Activity {
 export type RecordEntity = "production" | "pickup" | "sale";
 export type StockAdjustmentMethod = "count" | "add" | "subtract";
 export interface StockMovement {
+  /** This movement was posted after SKM and SKM Baru began sharing a balance. */
+  warehouse_pool?: boolean;
   id: string;
   date: string;
   created_at: string;

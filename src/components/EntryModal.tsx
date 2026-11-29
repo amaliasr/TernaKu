@@ -16,6 +16,7 @@ import {
 } from "@/lib/store";
 import {
   activePrice,
+  dateLabel,
   eggStock,
   feedStock,
   money,
@@ -33,11 +34,10 @@ import { draftKey, type DraftAttempt } from "@/lib/entry-drafts";
 import Photo from "./PhotoUpload";
 import { SaleDetail } from "./RecordDialogs";
 import { normalizeUsername } from "@/lib/usernames";
-import { eggTypePrice } from "@/lib/egg-types";
+import { eggTypePrice, WAREHOUSE_EGG_TYPES, warehouseEggLabel } from "@/lib/egg-types";
 import UsernameInput, { optionalUsernameHint } from "./UsernameInput";
 import PasswordInput from "./PasswordInput";
 import {
-  categoryLabel,
   dataFrom,
   Dialog,
   DialogSession,
@@ -143,8 +143,7 @@ function PickupForm({ onSave, busy, onClose }: FormProps) {
             value={category}
             onChange={(e) => setCategory(e.target.value as Category)}
           >
-            <optgroup label="Telur Bagus"><option value="skm">Telur SKM</option><option value="skm_new">Telur SKM Baru</option></optgroup>
-            <option value="cracked">Telur Bentes</option>
+            {WAREHOUSE_EGG_TYPES.map(type => <option key={type} value={type}>{warehouseEggLabel(type)}</option>)}
           </select>
         </Field>
       </div>
@@ -392,8 +391,7 @@ function SaleForm({ onSave, busy, onClose, saleStart }: FormProps) {
                     <option value="">{warehouseSale ? "Pilih jenis telur" : "Pilih persediaan Anda"}</option>
                     {available.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {categoryLabel(p.category)} · {p.area} ·{" "}
-                        {number(p.balance.kg)} kg
+                        {warehouseEggLabel(p.category)} · {warehouseSale ? "" : `${p.area} · ${dateLabel(p.date, true)} · `}{number(p.balance.kg)} kg
                       </option>
                     ))}
                   </select>
@@ -584,7 +582,7 @@ function PriceForm({ onSave, busy, onClose }: FormProps) {
       }}
     >
       <div className="row g-3">
-        <Field className="col-sm-6" label="Harga telur bagus (Rp/kg)" hint="Satu harga untuk Telur SKM dan Telur SKM Baru.">
+        <Field className="col-sm-6" label="Harga Telur Baru (Rp/kg)">
           <input name="good_price" className="form-control" type="number" min="1" step="1" defaultValue={eggTypePrice(price, "skm")} required />
         </Field>
         <Field className="col-sm-6" label="Harga telur bentes (Rp/kg)" hint="Isi 0 jika telur bentes diberikan gratis.">

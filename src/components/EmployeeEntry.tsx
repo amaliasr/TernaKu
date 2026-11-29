@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useFarm } from "@/lib/store";
-import { ALL_EGG_TYPES, NEW_EGG_TYPES, EGG_TYPES, eggTypePrice } from "@/lib/egg-types";
+import { WAREHOUSE_EGG_TYPES, warehouseEggLabel, eggTypePrice, type WarehouseEggType } from "@/lib/egg-types";
 import {
   activePrice,
   dateLabel,
@@ -25,7 +25,6 @@ import type {
   Quantity,
 } from "@/lib/types";
 import {
-  categoryLabel,
   dataFrom,
   Field,
   LoadingButton,
@@ -105,28 +104,25 @@ function CategoryButtons({
   value,
   onChange,
   stock,
-  choices = [...NEW_EGG_TYPES],
+  choices = [...WAREHOUSE_EGG_TYPES],
 }: {
   value?: Category;
-  onChange: (value: Category) => void;
+  onChange: (value: WarehouseEggType) => void;
   stock?: Partial<Record<Category, Quantity>>;
   choices?: Category[];
 }) {
-  const visible: Category[] = [...NEW_EGG_TYPES];
-  const button = (category: Category) => {
+  const button = (category: WarehouseEggType) => {
     const remaining = stock?.[category];
     const unavailable = !choices.includes(category) || (remaining && (remaining.kg <= 0 || remaining.eggs <= 0));
     return <button type="button" key={category} disabled={Boolean(unavailable)}
       className={`${styles.category} ${category === value ? styles.selected : ""}`}
       aria-pressed={category === value} onClick={() => onChange(category)}>
-      <span><Egg size={23} /><strong>{EGG_TYPES[category].shortLabel}</strong>{category === value && <Check size={18} />}</span>
+      <span><Egg size={23} /><strong>{warehouseEggLabel(category)}</strong>{category === value && <Check size={18} />}</span>
       <small>{unavailable ? "Stok habis" : remaining ? `${quantity(remaining.kg)} kg · ${quantity(remaining.eggs)} butir` : ""}</small>
     </button>;
   };
   return <fieldset className={styles.categories}><legend>Jenis telur</legend>
-    <p className={styles.typeGroup}>Telur Bagus</p>
-    <div className={styles.twoColumns}>{visible.filter(c => c === "skm" || c === "skm_new").map(button)}</div>
-    <div className={styles.typeExtra}>{visible.filter(c => c === "cracked").map(button)}</div>
+    <div className={styles.twoColumns}>{WAREHOUSE_EGG_TYPES.map(button)}</div>
   </fieldset>;
 }
 
@@ -198,13 +194,13 @@ function PickupEntry({
   onClose,
 }: Props) {
   const { state, user } = useFarm();
-  const [category, setCategory] = useState<Category>("skm");
+  const [category, setCategory] = useState<WarehouseEggType>("skm");
   const [eggs, setEggs] = useState("");
   const [kg, setKg] = useState("");
   const [trays, setTrays] = useState("");
   const [date, setDate] = useState("");
   const [initialDate] = useState(() => localNow());
-  const stock = Object.fromEntries(ALL_EGG_TYPES.map(type => [type, eggStock(state, type)])) as Record<Category, Quantity>;
+  const stock = { skm: eggStock(state, "skm"), cracked: eggStock(state, "cracked") };
   const available = stock[category];
   const estimate = Number(trays) * 10;
   const weightWarning =
@@ -241,7 +237,7 @@ function PickupEntry({
       />
       {(!available.kg || !available.eggs) && (
         <p className={styles.warning}>
-          Stok {categoryLabel(category).toLowerCase()} belum tersedia. Pilih
+          Stok {warehouseEggLabel(category).toLowerCase()} belum tersedia. Pilih
           jenis lain atau pastikan panen sudah diterima di gudang.
         </p>
       )}
@@ -314,7 +310,7 @@ function PickupEntry({
         </Field>
       </Optional>
       <div className={styles.summary}>
-        <span>{categoryLabel(category)}</span>
+        <span>{warehouseEggLabel(category)}</span>
         <strong>
           {quantity(Number(eggs))} butir · {quantity(Number(kg))} kg
         </strong>
@@ -432,7 +428,7 @@ function SaleEntry({ onSave, busy, onClose, saleStart }: Props) {
       {sourceField}
       {emptyMessage && <p className={styles.warning}>{emptyMessage}</p>}
       <div className={styles.priceBar} aria-label="Harga telur saat ini">
-        {(["skm", "cracked"] as const).map(type => <div key={type}><span>{type === "skm" ? "Telur bagus" : "Telur bentes"} / kg</span><strong>{eggTypePrice(price, type) === undefined ? "Belum diatur" : eggTypePrice(price, type) === 0 ? "Gratis" : money(eggTypePrice(price, type)!)}</strong>{type === "skm" && <span>SKM & SKM Baru</span>}</div>)}
+        {WAREHOUSE_EGG_TYPES.map(type => <div key={type}><span>{warehouseEggLabel(type)} / kg</span><strong>{eggTypePrice(price, type) === undefined ? "Belum diatur" : eggTypePrice(price, type) === 0 ? "Gratis" : money(eggTypePrice(price, type)!)}</strong></div>)}
       </div>
       {missingPrice && <p className={styles.warning} role="alert">Harga jenis telur yang dipilih belum ditetapkan. Minta atasan mengisi harganya sebelum menjual.</p>}
       {priceSync.error && (
@@ -497,23 +493,23 @@ function SaleEntry({ onSave, busy, onClose, saleStart }: Props) {
             ) : available.length === 1 && pickup ? (
               <p className={styles.pickupLabel}>
                 <Egg size={20} />
-                <strong>{categoryLabel(pickup.category)}</strong>
+                <strong>{warehouseEggLabel(pickup.category)}</strong>
                 <span>{pickup.area}</span>
               </p>
             ) : (
-              <Field label={warehouseSale ? "Jenis telur di gudang" : "Pilih telur yang Anda bawa"}>
+              <Field label="Pilih telur yang Anda bawa">
                 <select
                   className="form-select"
                   value={pickup?.id || ""}
                   onChange={(e) =>
-                    update(item.key, warehouseSale ? "category" : "pickup_id", e.target.value)
+                    update(item.key, "pickup_id", e.target.value)
                   }
                   required
                 >
-                  <option value="">{warehouseSale ? "Pilih jenis telur" : "Pilih jenis dan pengambilan"}</option>
+                  <option value="">Pilih pengambilan</option>
                   {choices.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {categoryLabel(entry.category)} · {warehouseSale ? "" : `${entry.area} · ${dateLabel(entry.date)} · `}
+                      {warehouseEggLabel(entry.category)} · {entry.area} · {dateLabel(entry.date, true)} ·{" "}
                       {quantity(entry.balance.kg)} kg
                     </option>
                   ))}

@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { FarmProvider, useFarm } from "@/lib/store";
 import { activePrice, dateLabel, money } from "@/lib/domain";
-import { eggTypePrice } from "@/lib/egg-types";
+import { eggTypePrice, WAREHOUSE_EGG_TYPES, warehouseEggLabel } from "@/lib/egg-types";
 import { normalizeUsername } from "@/lib/usernames";
 import { accountRoleLabel } from "@/lib/account-policy";
 import { notificationDateTime } from "@/lib/notification-format";
@@ -1123,7 +1123,7 @@ function Workspace() {
                 </div>
               ))}
               <div className="notice-box">
-                Harga aktif: {(["skm", "cracked"] as const).map(type => `${type === "skm" ? "Bagus (SKM & SKM Baru)" : "Bentes"} ${eggTypePrice(price, type) === undefined ? "belum diatur" : eggTypePrice(price, type) === 0 ? "Gratis" : `${money(eggTypePrice(price, type)!)}/kg`}`).join(" · ")}.
+                Harga aktif: {WAREHOUSE_EGG_TYPES.map(type => `${warehouseEggLabel(type)} ${eggTypePrice(price, type) === undefined ? "belum diatur" : eggTypePrice(price, type) === 0 ? "Gratis" : `${money(eggTypePrice(price, type)!)}/kg`}`).join(" · ")}.
               </div>
               {mode === "demo" && (
                 <p className="small text-muted mt-3">

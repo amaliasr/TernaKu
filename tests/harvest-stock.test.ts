@@ -20,7 +20,7 @@ const produce = (state: State) => cmd(state, "owner", "production.create", { dat
 const both = { date: "2026-10-24", notes: "Timbang sore", items: [
   {category:"skm", eggs:1240, kg:70, trays:8}, {category:"cracked", eggs:35, kg:2.1, trays:0},
 ] };
-const count = { reason:"Dua butir pecah di rak", items:[
+const count = { warehouse_pool: true, reason:"Dua butir pecah di rak", items:[
   {category:"skm",expected:{eggs:1240,kg:70},physical:{eggs:1238,kg:69.88}},
   {category:"cracked",expected:{eggs:35,kg:2.1},physical:{eggs:35,kg:2.1}},
 ] };
@@ -74,7 +74,7 @@ test("single-category adjustments preserve other stock and employee allocations 
   assert.equal(expected.trays, 0); // Eggs were repacked into additional trays when picked up.
   const physical = { ...expected, trays: 3 };
   const item = { category: "skm", expected, physical };
-  const payload = { method: "add", reason: "Tiga krat tambahan di gudang", items: [item] };
+  const payload = { warehouse_pool: true, method: "add", reason: "Tiga krat tambahan di gudang", items: [item] };
   const attempt = { request_id: "warehouse-add", fingerprint: "a".repeat(64) };
   const first = applyDemoWrite(state, "admin", "stock.reconcile", payload, attempt, now);
   const retry = applyDemoWrite(first.state, "admin", "stock.reconcile", payload, attempt, now);
@@ -93,7 +93,7 @@ test("single-category adjustments preserve other stock and employee allocations 
   }));
   const newStock = { eggs: physical.eggs - 2, kg: 69.3, trays: 2 };
   const reduced = cmd(first.state, "admin", "stock.reconcile", {
-    method: "subtract", reason: "Telur rusak", items: [{ category: "skm", expected: physical, physical: newStock }],
+    warehouse_pool: true, method: "subtract", reason: "Telur rusak", items: [{ category: "skm", expected: physical, physical: newStock }],
   });
   assert.deepEqual(eggStock(reduced, "skm"), newStock);
 });
@@ -104,12 +104,12 @@ test("only a physical count provides a historical baseline for an incomplete war
   const expected = eggStock(legacy, "skm");
   const physical = { ...expected, eggs: expected.eggs + 2, kg: expected.kg + 0.12 };
   const recorded = cmd(legacy, "admin", "stock.reconcile", {
-    method: "add", reason: "Tambahan telur", items: [{ category: "skm", expected, physical }],
+    warehouse_pool: true, method: "add", reason: "Tambahan telur", items: [{ category: "skm", expected, physical }],
   });
   const date = "2026-10-25";
   assert.equal(closingEggStock(recorded, "skm", date, "2026-10-26"), null);
   const counted = cmd(recorded, "admin", "stock.reconcile", {
-    method: "count", reason: "Dihitung langsung", items: [{ category: "skm", expected: physical, physical }],
+    warehouse_pool: true, method: "count", reason: "Dihitung langsung", items: [{ category: "skm", expected: physical, physical }],
   });
   assert.deepEqual(closingEggStock(counted, "skm", date, "2026-10-26"), { eggs: physical.eggs, kg: physical.kg });
 });
@@ -119,7 +119,7 @@ test("an admin can repair a legacy opening balance with weight but no eggs", () 
   legacy.productions[0].eggs = 0;
   const expected = eggStock(legacy, "skm");
   const physical = { eggs: 98, kg: 5.9, trays: 1 };
-  const payload = { reason: "Hitung ulang saldo awal", items: [{ category: "skm", expected, physical }] };
+  const payload = { warehouse_pool: true, reason: "Hitung ulang saldo awal", items: [{ category: "skm", expected, physical }] };
   const repaired = cmd(legacy, "admin", "stock.reconcile", payload);
   assert.deepEqual(eggStock(repaired, "skm"), physical);
   assert.throws(() => cmd(legacy, "admin", "stock.reconcile", {

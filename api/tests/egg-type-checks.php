@@ -26,8 +26,12 @@ etRecord('pickup',$legacyPickup); etRecord('sale',$oldSale);
 $legacyPrice=['id'=>'et_legacy_price','good_price'=>25000,'cracked_price'=>18000,'effective_at'=>date('c',strtotime('-1 day'))]; etRecord('price',$legacyPrice);
 foreach([$legacyProd,$typedProd,$newProd] as $p) etRecord('stock_movement',['id'=>'move_'.$p['id'],'user_id'=>$p['user_id'],'category'=>$p['category'],'date'=>$etDay,'kind'=>'production','reference_id'=>$p['id'],'eggs'=>$p['eggs'],'kg'=>$p['kg'],'trays'=>$p['trays']]);
 etRecord('stock_movement',['id'=>'move_legacy_pickup','user_id'=>'et_employee','category'=>'good','date'=>$etDay,'kind'=>'pickup','reference_id'=>$legacyPickup['id'],'eggs'=>-80,'kg'=>-4.8,'trays'=>-2]);
-foreach(['good'=>[120,7.2,2],'skm'=>[60,3.6,2],'skm_new'=>[30,3,1]] as $type=>$q) $db->prepare('UPDATE stock SET eggs=?,kg=?,trays=? WHERE stock_key=?')->execute([...$q,'egg:'.$type]);
-$beforeInventory=scState($ta)['inventory']; $harvest=EggTypes::emptyInventory(); $harvest['good']=['eggs'=>200,'kg'=>12,'trays'=>4]; $harvest['skm']=['eggs'=>60,'kg'=>3.6,'trays'=>2]; $harvest['skm_new']=['eggs'=>30,'kg'=>3,'trays'=>1];
+$beforeInventory=EggTypes::emptyInventory();
+foreach(['good'=>[120,7.2,2],'skm'=>[60,3.6,2],'skm_new'=>[30,3,1]] as $type=>$q) {
+    $beforeInventory[$type]=array_combine(['eggs','kg','trays'],$q);
+    $db->prepare('UPDATE stock SET eggs=?,kg=?,trays=? WHERE stock_key=?')->execute([...$q,'egg:'.$type]);
+}
+$harvest=EggTypes::emptyInventory(); $harvest['good']=['eggs'=>200,'kg'=>12,'trays'=>4]; $harvest['skm']=['eggs'=>60,'kg'=>3.6,'trays'=>2]; $harvest['skm_new']=['eggs'=>30,'kg'=>3,'trays'=>1];
 $finalCheck=['id'=>'et_final_check','schema_version'=>2,'user_id'=>'et_employee','date'=>$etDay,'status'=>'approved','snapshot'=>'original-evidence-snapshot','expected'=>['warehouse'=>$beforeInventory,'harvest'=>$harvest],'warehouse_actual'=>$beforeInventory,'harvest_actual'=>$harvest,'production_ids'=>[$legacyProd['id'],$typedProd['id'],$newProd['id']],'movement_sequence'=>0,'reason'=>'Original count','created_at'=>$etDay.'T08:00:00+07:00','updated_at'=>$etDay.'T09:00:00+07:00','reviewed_at'=>$etDay.'T09:00:00+07:00','reviewed_by'=>'et_admin','review_reason'=>'Original approval'];
 etRecord('stock_check',$finalCheck);
 $oldV1=array_replace($finalCheck,['id'=>'et_v1_check','date'=>date('Y-m-d',strtotime('-1 day')),'schema_version'=>1,'status'=>'confirmed']);
@@ -48,17 +52,17 @@ $movementCount=(int)$db->query("SELECT COUNT(*) FROM records WHERE kind='stock_m
 
 // Conversion is an explicit separate migration, not an installer side effect.
 EggTypesSchema::migrate($db);
-check(etStored($legacyProd['id'])['category']==='good' && scState($ta)['inventory']['good']['eggs']===120,'ordinary additive installation never converts historical business categories implicitly');
+check(etStored($legacyProd['id'])['category']==='good' && (int)$db->query("SELECT eggs FROM stock WHERE stock_key='egg:good'")->fetchColumn()===120 && scState($ta)['inventory']['skm']['eggs']===210,'ordinary additive installation never converts historical business categories implicitly');
 check(SharedGoodPriceMigration::migrate($db),'explicit migration reports the one-time conversion');
 $snapshot=businessSnapshot(); check(!SharedGoodPriceMigration::migrate($db) && businessSnapshot()===$snapshot,'conversion is idempotent and does not increment balances or audit rows on retry');
 $state=scState($ta);
-check($state['inventory']['skm']==['eggs'=>180,'kg'=>10.8,'trays'=>4] && $state['inventory']['good']==['eggs'=>0,'kg'=>0,'trays'=>0] && etTotals($state['inventory'])===etTotals($beforeInventory),'all warehouse good quantities merge into existing SKM with total eggs, weight and trays conserved');
+check($state['inventory']['skm']==['eggs'=>210,'kg'=>13.8,'trays'=>5] && $state['inventory']['good']==['eggs'=>0,'kg'=>0,'trays'=>0] && etTotals($state['inventory'])===etTotals($beforeInventory),'all warehouse good quantities merge into existing SKM with total eggs, weight and trays conserved');
 check(etStored($legacyProd['id'])['category']==='skm' && etStored($legacyPickup['id'])['category']==='skm','all original harvest and outstanding pickup identities become SKM');
 $migratedSale=$oldSale; $migratedSale['items'][0]['category']='skm';
 check(etStored($oldSale['id'])===$migratedSale && $mediaBefore===$db->query("SELECT id,photo_version FROM records WHERE kind IN ('production','sale') ORDER BY id")->fetchAll(PDO::FETCH_KEY_PAIR),'sale conversion changes only category and preserves unit prices, payments, dates, totals and every photo version');
 foreach($protected as $id=>$raw) { $q=$db->prepare('SELECT data FROM records WHERE id=?'); $q->execute([$id]); check($q->fetchColumn()===$raw,'original '.$id.' audit/price/push/retry evidence stays byte-identical'); }
-$ledger=['eggs'=>0,'kg'=>0.0,'trays'=>0]; foreach($state['stock_movements'] as $m) if($m['category']==='skm') foreach($ledger as $k=>$v) $ledger[$k]=round($v+$m[$k],3);
-check($ledger==['eggs'=>180,'kg'=>10.8,'trays'=>4] && (int)$db->query("SELECT COUNT(*) FROM records WHERE kind='stock_movement'")->fetchColumn()===$movementCount,'historical movement re-keying reproduces merged stock without adding a double-counted transfer');
+$ledger=['eggs'=>0,'kg'=>0.0,'trays'=>0]; foreach($state['stock_movements'] as $m) if(EggTypes::warehouseCategory($m['category'])==='skm') foreach($ledger as $k=>$v) $ledger[$k]=round($v+$m[$k],3);
+check($ledger==['eggs'=>210,'kg'=>13.8,'trays'=>5] && (int)$db->query("SELECT COUNT(*) FROM records WHERE kind='stock_movement'")->fetchColumn()===$movementCount,'historical movement re-keying reproduces merged stock without adding a double-counted transfer');
 $closed=etStored($finalCheck['id']); $v1=etStored($oldV1['id']); $invalidated=etStored($pending['id']);
 check($closed['status']==='approved' && $closed['reviewed_at']===$finalCheck['reviewed_at'] && $closed['snapshot']===$finalCheck['snapshot'] && $closed['warehouse_actual']['skm']['eggs']===180 && $closed['harvest_actual']['skm']['eggs']===260 && $closed['warehouse_actual']['good']['eggs']===0,'finalized count history aggregates legacy and existing SKM without applying another stock adjustment');
 check($v1['schema_version']===1 && $v1['status']==='confirmed' && count($v1['warehouse_actual'])===4 && $v1['warehouse_actual']['skm']['eggs']===120,'version-one finalized counts retain status while becoming readable as SKM history');
@@ -84,12 +88,12 @@ check(etStored($legacyProd['id'])['category']==='skm' && $state['inventory']['go
 $oldCount=['category'=>'good','expected'=>$beforeInventory['good'],'physical'=>$beforeInventory['good']];
 cmd('stock.reconcile',['items'=>[$oldCount],'reason'=>'Hitungan lama sebelum migrasi'],$ta,409);
 $canonical=$state['inventory']['skm']; $before=businessSnapshot();
-cmd('stock.reconcile',['items'=>[['category'=>'good','expected'=>$canonical,'physical'=>$canonical],['category'=>'skm','expected'=>$canonical,'physical'=>$canonical]],'reason'=>'Duplikat jenis setelah alias'],$ta,422);
+cmd('stock.reconcile',['items'=>[['category'=>'good','expected'=>$canonical,'physical'=>$canonical],['category'=>'skm','expected'=>$canonical,'physical'=>$canonical]],'reason'=>'Duplikat jenis setelah alias'],$ta,409);
 check(businessSnapshot()===$before,'canonical normalization rejects duplicate good and SKM count lines before any stock write');
 
 $sale=['date'=>$etDay,'stock_source'=>'warehouse','customer'=>'Legacy rate buyer','photo'=>$profilePhoto,'payment_method'=>'cash','paid'=>0,'items'=>[['category'=>'good','eggs'=>10,'kg'=>0.6,'trays'=>0],['category'=>'skm_new','eggs'=>5,'kg'=>0.5,'trays'=>0]]];
 $state=cmd('sale.create',$sale,$te); $fallbackSale=first($state,'sales',fn($s)=>$s['customer']===$sale['customer']);
-check(array_column($fallbackSale['items'],'unit_price')===[25000,25000] && array_column($fallbackSale['items'],'category')===['skm','skm_new'],'before shared pricing starts an eligible legacy good price applies equally to both typed stocks');
+check(array_column($fallbackSale['items'],'unit_price')===[25000,25000] && array_column($fallbackSale['items'],'category')===['skm','skm'],'before shared pricing starts an eligible legacy good price applies equally to both typed stocks');
 etRecord('price',['id'=>'et_unequal_price','skm_price'=>28000,'skm_new_price'=>35000,'cracked_price'=>19000,'effective_at'=>date('c',time()-60)]);
 $before=businessSnapshot(); cmd('sale.create',array_replace($sale,['customer'=>'Unsafe unequal fallback']),$te,422);
 check($before===businessSnapshot(),'unequal prior split prices block good sales rather than choosing an arbitrary rate');
@@ -116,14 +120,58 @@ check(etStored($oldSale['id'])===$migratedSale && first($state,'sales',fn($s)=>$
 $same=['good_price'=>32000,'cracked_price'=>0,'effective_at'=>date('c')];
 $beforePrices=count($state['prices']); $state=cmd('price.create',$same,$ta); $firstId=first($state,'prices',fn($p)=>($p['good_price']??null)===32000)['id'];
 $state=cmd('price.create',$same,$ta); $secondId=first($state,'prices',fn($p)=>($p['good_price']??null)===32000)['id'];
-check(count($state['prices'])===$beforePrices+2 && $firstId!==$secondId && str_contains($state['notifications'][0]['message'],'Telur Bagus (SKM dan SKM Baru): Rp32.000/kg') && str_contains($state['notifications'][0]['message'],'Telur Bentes: Gratis (Rp0/kg)'),'equal shared-price saves still create distinct two-rate notifications');
-$before=businessSnapshot(); cmd('sale.create',array_replace($sale,['items'=>[['category'=>'skm_new','eggs'=>30,'kg'=>3,'trays'=>0]]]),$te,422);
-check($before===businessSnapshot(),'sharing a price does not pool SKM and SKM Baru stock');
+check(count($state['prices'])===$beforePrices+2 && $firstId!==$secondId && str_contains($state['notifications'][0]['message'],'Telur Baru: Rp32.000/kg') && str_contains($state['notifications'][0]['message'],'Telur Bentes: Gratis (Rp0/kg)'),'equal shared-price saves still create distinct two-rate notifications');
+$beforeStock=$state['inventory']['skm']; $state=cmd('sale.create',array_replace($sale,['items'=>[['category'=>'skm_new','eggs'=>30,'kg'=>3,'trays'=>0]]]),$te);
+check($state['inventory']['skm']['eggs']===$beforeStock['eggs']-30 && $state['inventory']['skm_new']['eggs']===0,'a legacy SKM Baru sale can draw from the single Telur Baru warehouse balance');
 
+$poolAudit=$db->query("SELECT COUNT(*) FROM records WHERE kind='activity' AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.action'))='stock.pool'")->fetchColumn();
+check((int)$poolAudit===1 && etStored($newProd['id'])['category']==='skm_new' && etStored('move_'.$newProd['id'])['category']==='skm_new','combining previous on-hand balances writes one audit and preserves origin on historical harvest and movements');
+$before=businessSnapshot(); $stock=$state['inventory']['skm'];
+cmd('sale.create',array_replace($sale,['items'=>[['category'=>'skm','eggs'=>$stock['eggs'],'kg'=>$stock['kg'],'trays'=>0],['category'=>'skm_new','eggs'=>1,'kg'=>0.05,'trays'=>0]]]),$te,422);
+cmd('stock.reconcile',['items'=>[['category'=>'skm','expected'=>$stock,'physical'=>$stock]],'reason'=>'Hitungan dari perangkat lama'],$ta,409);
+check(businessSnapshot()===$before,'overselling combined aliases and replacing the pool with an old subtype count both roll back');
+
+// Use the actual three harvest types, in both receiving modes.
+cmd('settings.update',['harvest_auto_stock'=>false],$ta);
+$mixed=['date'=>$etDay,'notes'=>'Mixed SKM origin fixture','items'=>[
+    ['category'=>'skm','eggs'=>485,'kg'=>28,'trays'=>3],
+    ['category'=>'skm_new','eggs'=>650,'kg'=>36,'trays'=>4],
+    ['category'=>'cracked','eggs'=>38,'kg'=>2.3,'trays'=>1],
+]];
+$state=cmd('production.create',$mixed,$te); $pendingStock=$state['inventory'];
+$harvestRows=array_column(array_filter($state['productions'],fn($r)=>$r['notes']===$mixed['notes']),'id','category');
+check(count($harvestRows)===3 && $pendingStock['skm']===$stock,'pending mixed harvest retains three origins and is not counted in warehouse stock');
+$ids=[$harvestRows['skm'],$harvestRows['skm_new']]; $before=businessSnapshot();
+cmd('production.receive',['ids'=>[$ids[0],$harvestRows['cracked']]],$te,422);
+cmd('production.receive',['ids'=>$ids],$tc,403);
+check(businessSnapshot()===$before,'invalid or unauthorized group receipt rolls back every source row');
+$receipt=['action'=>'production.receive','payload'=>['ids'=>$ids],'request_id'=>'et-group-receipt','response_mode'=>'compact'];
+$state=req('/commands',$receipt,$te); $again=req('/commands',$receipt,$te);
+cmd('production.receive',['id'=>$ids[1]],$te,409);
+$good=$again['inventory']['skm']; $flows=array_filter($again['stock_movements'],fn($m)=>in_array($m['reference_id'],$ids,true));
+check($again['inventory']===$state['inventory'] && $good['eggs']===$stock['eggs']+1135 && $good['kg']==round($stock['kg']+64,3) && $good['trays']===$stock['trays']+7 && $state['inventory']['cracked']===$pendingStock['cracked'],'one grouped receipt credits only Telur Baru, once, across retries');
+check(count($flows)===2 && array_unique(array_column($flows,'category'))===['skm'] && count(array_filter($flows,fn($m)=>$m['warehouse_pool']===true))===2 && etStored($ids[1])['category']==='skm_new','receipt movements point to two separate harvests while sharing warehouse identity');
+$state=cmd('production.receive',['id'=>$harvestRows['cracked']],$te);
+check($state['inventory']['cracked']['eggs']===$pendingStock['cracked']['eggs']+38,'Bentes receipt affects its own balance');
+cmd('settings.update',['harvest_auto_stock'=>true],$ta);
+$beforeStock=$state['inventory']; $state=cmd('production.create',array_replace($mixed,['notes'=>'Automatic mixed SKM']),$te);
+check($state['inventory']['skm']['eggs']===$beforeStock['skm']['eggs']+1135 && $state['inventory']['cracked']['eggs']===$beforeStock['cracked']['eggs']+38,'automatic receipt uses the same warehouse totals');
+$prior=$state['inventory']['skm']; $state=cmd('correction.apply',['entity'=>'production','id'=>$ids[1],'changes'=>['kg'=>35.8],'reason'=>'Timbang ulang SKM Baru'],$ta);
+check($state['inventory']['skm']['kg']==round($prior['kg']-0.2,3) && etStored($ids[1])['category']==='skm_new','correcting the SKM Baru harvest adjusts the Telur Baru pool and preserves the harvest origin');
+
+$oldCarried=array_replace($legacyPickup,['id'=>'et_old_carried_new','category'=>'skm_new']); etRecord('pickup',$oldCarried);
+$state=cmd('sale.create',array_replace($sale,['customer'=>'Historical pickup sale','stock_source'=>'pickup','items'=>[['pickup_id'=>$oldCarried['id'],'category'=>'skm','eggs'=>30,'kg'=>1.8,'trays'=>0]]]),$te);
+$billed=first($state,'sales',fn($r)=>$r['customer']==='Historical pickup sale');
+$was=$state['inventory']['skm']; $state=cmd('pickup.return',['id'=>$oldCarried['id'],'eggs'=>50,'kg'=>3,'trays'=>2],$te);
+check($billed['items'][0]['category']==='skm' && $state['inventory']['skm']['eggs']===$was['eggs']+50 && etStored($oldCarried['id'])['category']==='skm_new','existing SKM Baru personal pickup can be sold and returned to Telur Baru');
 $ctx=scState($tc)['stock_check_context']; $wrong=$ctx['warehouse']; $wrong['good']=['eggs'=>1,'kg'=>0.06,'trays'=>0];
-cmd('stock_check.submit',['schema_version'=>2,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'pending','warehouse_actual'=>$wrong,'harvest_actual'=>$ctx['harvest'],'reason'=>'Kolom lama tidak boleh aktif'],$tc,422);
+check($ctx['schema_version']===3 && $ctx['harvest']['skm_new']['eggs']>=1300 && $ctx['warehouse']['skm_new']['eggs']===0,'closing retains harvest origin but counts two physical warehouse categories');
+cmd('stock_check.submit',['schema_version'=>2,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'confirmed'],$tc,409);
+$wrongSubtype=$ctx['warehouse']; $wrongSubtype['skm_new']=['eggs'=>1,'kg'=>0.06,'trays'=>0];
+cmd('stock_check.submit',['schema_version'=>3,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'pending','warehouse_actual'=>$wrongSubtype,'harvest_actual'=>$ctx['harvest'],'reason'=>'Hitungan tipe lama'],$tc,422);
+cmd('stock_check.submit',['schema_version'=>3,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'pending','warehouse_actual'=>$wrong,'harvest_actual'=>$ctx['harvest'],'reason'=>'Kolom lama tidak boleh aktif'],$tc,422);
 cmd('stock_check.submit',['date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'confirmed'],$tc,409);
-$state=cmd('stock_check.submit',['schema_version'=>2,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'confirmed'],$tc);
+$state=cmd('stock_check.submit',['schema_version'=>3,'date'=>$etDay,'expected_snapshot'=>$ctx['snapshot'],'status'=>'confirmed'],$tc);
 check(scLatest($state,'et_checker')['status']==='confirmed' && scLatest($state,'et_checker')['warehouse_actual']['good']['eggs']===0,'a checker can recount after migration while obsolete good quantities remain forbidden');
 
 // Explicit migration guard failures are atomic, and overflow is checked in exact grams.

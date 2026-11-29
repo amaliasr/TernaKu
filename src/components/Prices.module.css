@@ -5,8 +5,7 @@
 .priceRow > span { display: flex; align-items: center; gap: 8px; font-size: calc(14px * var(--font-scale, 1)); }
 .priceRow strong { font-size: calc(18px * var(--font-scale, 1)); text-align: right; }
 .priceRow strong small { font-size: calc(11px * var(--font-scale, 1)); font-weight: 400; margin-left: 4px; }
-.since, .note { grid-column: 1 / -1; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); line-height: 1.6; }
-.note { margin: 8px 0 0; }
+.since { grid-column: 1 / -1; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); line-height: 1.6; }
 .currentPrice { grid-column: 1 / -1; text-align: left !important; }
 .pollingNote { margin: -6px 0 20px; color: var(--muted); font-size: calc(12px * var(--font-scale, 1)); }
 .update { min-height: 48px; }

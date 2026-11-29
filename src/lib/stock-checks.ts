@@ -1,6 +1,6 @@
 import type { CommandPayload, Production, State, StockCheckContext, StockCheckQuantities, User } from "./types";
 import { ApiError } from "./request-errors";
-import { ALL_EGG_TYPES, canonicalEggType, emptyEggQuantities } from "./egg-types";
+import { ALL_EGG_TYPES, WAREHOUSE_EGG_TYPES, canonicalEggType, emptyEggQuantities } from "./egg-types";
 
 const categories = ALL_EGG_TYPES;
 const round = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
@@ -33,9 +33,9 @@ function businessSnapshot(state: State) {
 }
 export function demoStockCheckContext(state: State, day: string, warehouse: StockCheckQuantities): StockCheckContext {
   const harvest = harvestCounts(state.productions, day);
-  return { schema_version: 2, date: day, warehouse, harvest, snapshot: JSON.stringify({ schema_version: 2, date: day, warehouse, harvest, business: businessSnapshot(state) }) };
+  return { schema_version: 3, date: day, warehouse, harvest, snapshot: JSON.stringify({ schema_version: 3, date: day, warehouse, harvest, business: businessSnapshot(state) }) };
 }
-function actual(value: unknown): StockCheckQuantities {
+function actual(value: unknown, warehouse: boolean): StockCheckQuantities {
   ensure(!!value && typeof value === "object" && !Array.isArray(value), "Isi hasil hitungan untuk setiap jenis telur.");
   const data = value as StockCheckQuantities;
   ensure(Object.keys(data).sort().join(",") === [...categories].sort().join(","), "Muat ulang aplikasi, lalu periksa jumlah SKM, SKM Baru, dan Bentes.");
@@ -47,6 +47,7 @@ function actual(value: unknown): StockCheckQuantities {
     ensure((q.eggs === 0) === (q.kg === 0), "Jumlah butir dan berat harus sama-sama nol atau terisi.");
   }
   ensure(Object.values(data.good).every(n => n === 0), "Telur bagus lama sudah menjadi SKM. Catat hitungannya pada SKM.");
+  if (warehouse) ensure(Object.values(data.skm_new).every(n => n === 0), "Masukkan jumlah kedua jenis SKM pada stok Telur Baru.");
   return structuredClone(data);
 }
 function reason(value: unknown): string {
@@ -65,20 +66,20 @@ export function applyDemoStockCheck(state: State, actor: User, action: string, p
   const checks = state.stock_checks ??= [];
   if (action === "stock_check.submit") {
     ensure(actor.role === "employee" && actor.can_check_stock, "Hanya petugas yang ditunjuk dapat mengirim pemeriksaan.");
-    if (payload.schema_version !== 2) throw new ApiError("Perbarui aplikasi untuk memeriksa SKM, SKM Baru, dan Bentes.", 409);
+    if (payload.schema_version !== 3) throw new ApiError("Muat ulang untuk mencocokkan stok Telur Baru dan Bentes.", 409);
     ensure(Object.keys(payload).every(k => ["schema_version", "date", "expected_snapshot", "status", "warehouse_actual", "harvest_actual", "reason"].includes(k)), "Kolom pemeriksaan tidak dikenal.");
     ensure(payload.date === context.date, "Pemeriksaan hanya dapat dikirim untuk hari ini.");
     if (payload.expected_snapshot !== context.snapshot) throw new ApiError("Catatan sudah berubah. Muat ulang dan hitung kembali.", 409);
     ensure(payload.status === "confirmed" || payload.status === "pending", "Pilih hasil pemeriksaan.");
     ensure(payload.status !== "confirmed" || (payload.warehouse_actual === undefined && payload.harvest_actual === undefined), "Untuk hitungan berbeda, pilih Ada selisih.");
     const prior = [...checks].reverse().find(c => c.user_id === actor.id && c.date === context.date && c.status !== "superseded");
-    ensure(!prior || prior.schema_version !== 2 || prior.status === "pending" || prior.status === "rejected", "Pemeriksaan hari ini sudah selesai.");
-    const warehouse = payload.status === "confirmed" ? structuredClone(context.warehouse) : actual(payload.warehouse_actual);
-    const harvest = payload.status === "confirmed" ? structuredClone(context.harvest) : actual(payload.harvest_actual);
+    ensure(!prior || prior.status === "pending" || prior.status === "rejected", "Pemeriksaan hari ini sudah selesai.");
+    const warehouse = payload.status === "confirmed" ? structuredClone(context.warehouse) : actual(payload.warehouse_actual, true);
+    const harvest = payload.status === "confirmed" ? structuredClone(context.harvest) : actual(payload.harvest_actual, false);
     const note = payload.status === "pending" ? reason(payload.reason) : "";
     ensure(payload.status !== "pending" || !sameCheckCounts(warehouse, context.warehouse) || !sameCheckCounts(harvest, context.harvest), "Jumlahnya sudah sama. Pilih Jumlah sudah cocok.");
     const row = {
-      schema_version: 2, id: id("stock-check"), user_id: actor.id, date: context.date, snapshot: context.snapshot,
+      schema_version: 3, id: id("stock-check"), user_id: actor.id, date: context.date, snapshot: context.snapshot,
       status: payload.status as "confirmed" | "pending", expected: { warehouse: structuredClone(context.warehouse), harvest: structuredClone(context.harvest) },
       warehouse_actual: warehouse, harvest_actual: harvest, production_ids: state.productions.filter(p => dayOf(p.date) === context.date).map(p => p.id),
       movement_sequence: state.stock_movements?.length || 0, movement_ids: (state.stock_movements || []).map(m => m.id),
@@ -96,8 +97,7 @@ export function applyDemoStockCheck(state: State, actor: User, action: string, p
   const before = structuredClone(row);
   if (payload.decision === "reject") { row.status = "rejected"; row.review_reason = reason(payload.reason); }
   else {
-    if (payload.schema_version !== 2) throw new ApiError("Perbarui aplikasi untuk menyetujui pemeriksaan setiap jenis telur.", 409);
-    if (row.schema_version !== 2) throw new ApiError("Jenis telur sekarang sudah dipisahkan. Minta petugas menghitung ulang sebelum disetujui.", 409);
+    if (payload.schema_version !== 3 || row.schema_version !== 3) throw new ApiError("Gudang kini menggabungkan SKM dan SKM Baru. Minta petugas menghitung ulang.", 409);
     const baseline = JSON.parse(row.snapshot).business as ReturnType<typeof businessSnapshot>;
     const current = businessSnapshot(state);
     const allowed = new Set(row.production_ids);
@@ -108,7 +108,7 @@ export function applyDemoStockCheck(state: State, actor: User, action: string, p
       || state.activity.some(a => current.corrections.includes(a.id) && !baseline.corrections.includes(a.id) && a.actor_role !== "admin");
     if (stale) throw new ApiError("Ada pergerakan stok baru setelah pemeriksaan. Minta petugas menghitung ulang.", 409);
     ensure(sameCheckCounts(harvestCounts(state.productions, row.date), row.harvest_actual), "Perbaiki catatan panen masing-masing karyawan sampai sesuai hasil pemeriksaan.");
-    for (const category of categories) {
+    for (const category of WAREHOUSE_EGG_TYPES) {
       const expected = context.warehouse[category], physical = row.warehouse_actual[category];
       (state.stock_movements ??= []).push({ id: id("movement"), date: stamp, created_at: stamp, user_id: actor.id, category, kind: "reconcile", method: "count", expected: structuredClone(expected), physical: structuredClone(physical), reference_id: row.id, eggs: physical.eggs - expected.eggs, kg: round(physical.kg - expected.kg), trays: physical.trays - expected.trays, notes: `Pemeriksaan gudang disetujui: ${row.reason}` });
     }

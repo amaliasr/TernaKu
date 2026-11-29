@@ -2,31 +2,31 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { ClipboardList } from "lucide-react";
-import { NEW_EGG_TYPES } from "@/lib/egg-types";
+import { WAREHOUSE_EGG_TYPES, warehouseEggLabel, eggTypeLabel, type WarehouseEggType } from "@/lib/egg-types";
 import { dateLabel, eggStock, number } from "@/lib/domain";
 import { useFarm } from "@/lib/store";
-import type { NewEggType, Quantity, State, StockAdjustmentMethod, StockMovement } from "@/lib/types";
-import { adjustmentMethodLabel, categoryLabel, Dialog, errorMessage, Field, LoadingButton } from "./ModuleUI";
+import type { Quantity, State, StockAdjustmentMethod, StockMovement } from "@/lib/types";
+import { adjustmentMethodLabel, Dialog, errorMessage, Field, LoadingButton } from "./ModuleUI";
 
-const categories = NEW_EGG_TYPES;
+const categories = WAREHOUSE_EGG_TYPES;
 const units = [
   { key: "eggs", label: "Butir", unit: "butir" },
   { key: "kg", label: "Berat (kg)", unit: "kg" },
   { key: "trays", label: "Krat", unit: "krat" },
 ] as const;
 const signed = (value: number) => (value > 0 ? "+" : "") + number(value, 3);
-type CountScope = NewEggType | "all";
+type CountScope = WarehouseEggType | "all";
 const methods: StockAdjustmentMethod[] = ["count", "add", "subtract"];
 
 function snapshot(state: State) {
-  return Object.fromEntries(categories.map(type => [type, eggStock(state, type)])) as Record<NewEggType, Quantity>;
+  return Object.fromEntries(categories.map(type => [type, eggStock(state, type)])) as Record<WarehouseEggType, Quantity>;
 }
 
 function initialInputs(stock: ReturnType<typeof snapshot>, method: StockAdjustmentMethod) {
   const fields = (q: Quantity) => method === "count"
     ? { eggs: String(q.eggs), kg: String(q.kg), trays: String(q.trays ?? 0) }
     : { eggs: "", kg: "", trays: "" };
-  return Object.fromEntries(categories.map(type => [type, fields(stock[type])])) as Record<NewEggType, Record<keyof Quantity, string>>;
+  return Object.fromEntries(categories.map(type => [type, fields(stock[type])])) as Record<WarehouseEggType, Record<keyof Quantity, string>>;
 }
 
 function applyAmount(before: Quantity, input: Record<keyof Quantity, string>, method: StockAdjustmentMethod): Quantity {
@@ -55,7 +55,7 @@ function AdjustmentHistory({ rows }: { rows: StockMovement[] }) {
       {!rows.length && <p className="text-muted mt-2 mb-0">Belum ada penyesuaian stok.</p>}
       {rows.slice(0, limit).map((row) => (
         <article key={row.id} className="border-top py-3 small">
-          <strong>{adjustmentMethodLabel(row.method)} · {categoryLabel(row.category)}</strong>
+          <strong>{adjustmentMethodLabel(row.method)} · {row.warehouse_pool ? warehouseEggLabel(row.category) : eggTypeLabel(row.category)}</strong>
           <div className="text-muted">
             {dateLabel(row.created_at, true)} WIB · {state.users.find(u => u.id === row.user_id)?.name || "Admin"}
           </div>
@@ -161,14 +161,14 @@ function CountDialog({ close, saved }: { close: () => void; saved: () => void })
     }
     const incomplete = saveRows.find(({ physical }) => (physical.eggs === 0) !== (physical.kg === 0));
     if (incomplete) {
-      setError(`${categoryLabel(incomplete.category)}: isi jumlah butir dan berat. Jika telur habis, isi keduanya dengan 0.`);
+      setError(`${warehouseEggLabel(incomplete.category)}: isi jumlah butir dan berat. Jika telur habis, isi keduanya dengan 0.`);
       return;
     }
     guard.current = true;
     setBusy(true);
     setError("");
     try {
-      await command("stock.reconcile", { items: saveRows, reason: reason.trim(), method });
+      await command("stock.reconcile", { items: saveRows, reason: reason.trim(), method, warehouse_pool: true });
       saved();
     } catch (e) {
       const message = errorMessage(e);
@@ -203,14 +203,14 @@ function CountDialog({ close, saved }: { close: () => void; saved: () => void })
           </Field>
           <Field label="Kategori telur" className="col-12 col-sm-6">
             <select className="form-select" value={scope} onChange={e => { setScope(e.target.value as CountScope); setError(""); }}>
-              {categories.map(type => <option key={type} value={type}>{categoryLabel(type)}</option>)}
+              {categories.map(type => <option key={type} value={type}>{warehouseEggLabel(type)}</option>)}
               <option value="all">Semua jenis telur</option>
             </select>
           </Field>
           </div>
           {rows.map(({ category, expected: before, physical }) => (
             <fieldset key={category} className="border rounded-3 p-3 mb-3">
-              <legend className="float-none w-auto h6 mb-0 px-1">{categoryLabel(category)}</legend>
+              <legend className="float-none w-auto h6 mb-0 px-1">{warehouseEggLabel(category)}</legend>
               <p className="small mb-3"><strong>Stok tercatat</strong><br />{quantityText(before)}</p>
               <p className="small fw-semibold mb-1">{method === "count" ? "Jumlah hasil hitung" : method === "add" ? "Jumlah yang ditambah" : "Jumlah yang dikurangi"}</p>
               <div className="row g-2">
@@ -218,7 +218,7 @@ function CountDialog({ close, saved }: { close: () => void; saved: () => void })
                   <Field key={key} className="col-6 col-sm-4" label={label}>
                     <input className="form-control" type="number" inputMode={key === "kg" ? "decimal" : "numeric"}
                       min="0" step={key === "kg" ? "0.001" : "1"} required={method === "count"} placeholder="0" value={counts[category][key]}
-                      aria-label={`${categoryLabel(category)} ${unit} ${method === "count" ? "fisik" : method === "add" ? "ditambah" : "dikurangi"}`}
+                      aria-label={`${warehouseEggLabel(category)} ${unit} ${method === "count" ? "fisik" : method === "add" ? "ditambah" : "dikurangi"}`}
                       onChange={e => {
                         const value = e.target.value;
                         setCounts(all => ({ ...all, [category]: { ...all[category], [key]: value } }));
