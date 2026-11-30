@@ -44,7 +44,7 @@ import { notificationDateTime } from "@/lib/notification-format";
 import UsernameInput, { optionalUsernameHint } from "./UsernameInput";
 import ThemeToggle from "./ThemeToggle";
 import InstallApp from "./InstallApp";
-import PushNotifications from "./PushNotifications";
+import PushNotifications, { WebPushInvitation, WebPushProvider } from "./PushNotifications";
 import { NativePushProvider } from "./NativeNotifications";
 import Avatar from "./Avatar";
 import { useBackLayer, usePageNavigation } from "@/lib/navigation";
@@ -991,6 +991,7 @@ function Workspace() {
           </div>
         </header>
         <main className="main-content" id="main-content">
+          <WebPushInvitation />
           {error && (
             <div className="alert alert-warning d-flex align-items-center justify-content-between">
               {error}
@@ -1156,7 +1157,7 @@ function AccountWorkspace() {
 export default function App() {
   return (
     <FarmProvider>
-      <NativePushProvider><AccountWorkspace /></NativePushProvider>
+      <NativePushProvider><WebPushProvider><AccountWorkspace /></WebPushProvider></NativePushProvider>
     </FarmProvider>
   );
 }

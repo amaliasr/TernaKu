@@ -52,6 +52,10 @@ self.addEventListener("fetch", (event) => {
 });
 
 // Each saved event has its own tag so separate activities can appear on the same device.
+function notificationPage(url) {
+  return ["/#prices", "/#sales", "/#employee-sales"].includes(url) ? url : "/";
+}
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -80,7 +84,7 @@ self.addEventListener("push", (event) => {
       renotify: true,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      data: { url: "/" },
+      data: { url: notificationPage(payload.url) },
     }),
   );
 });
@@ -89,6 +93,7 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
+      const url = notificationPage(event.notification.data?.url);
       const windows = await self.clients.matchAll({
         type: "window",
         includeUncontrolled: true,
@@ -97,12 +102,13 @@ self.addEventListener("notificationclick", (event) => {
         if (new URL(client.url).origin !== self.location.origin) continue;
         try {
           await client.focus();
+          if (url !== "/") client.postMessage({ type: "ternaku:open-from-push", url });
           return;
         } catch {
           /* Try another window or open one. */
         }
       }
-      await self.clients.openWindow("/");
+      await self.clients.openWindow(url);
     })(),
   );
 });
