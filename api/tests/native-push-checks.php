@@ -76,6 +76,7 @@ try {
     $farm->command('price.create',$price,'native-expire');
     $db->prepare('UPDATE tokens SET expires_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE token_hash=?')->execute([hash('sha256',$employeeToken)]);
     checkPush($native->drain()['cancelled']===1,'native price alerts stop for expired sessions');
+    require __DIR__.'/scheduled-notice-checks.php';
 } finally {
     foreach($credentials as $fixture) if(is_file($fixture)) unlink($fixture);
 }

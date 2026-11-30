@@ -1,4 +1,20 @@
-# Notifikasi harga ke HP
+# Notifikasi TernaKu
+
+## Pengingat harian dan pengumuman
+
+| Waktu WIB | Penerima | Pesan |
+| --- | --- | --- |
+| 07.00 setiap hari | Semua atasan/admin, termasuk superadmin | Periksa dan simpan harga telur hari ini di menu Harga. |
+| 08.00 setiap hari | Semua karyawan | Catat penjualan di menu Jual, lalu periksa barang masuk dan stok di Gudang. |
+| Satu kali saat rilis | Semua akun aktif yang sudah disetujui | Di gudang dan penjualan, SKM dan SKM Baru digabung menjadi Telur Baru. Panen tetap mencatat tiga jenis. |
+
+Worker membuat satu pemberitahuan per akun sesuai perannya dan mengantrekan push ke perangkat yang terdaftar. Jadwal mengikuti Asia/Jakarta. Jika worker terlambat, ia dapat menyusul selama jam pengingat tersebut. Push pengingat berlaku sampai akhir hari WIB. Kotak notifikasi dalam aplikasi menyimpan pesannya untuk pengguna yang membuka TernaKu kemudian.
+
+Sesudah versi Telur Baru terpasang dan bisa diakses, jalankan `php scripts/push-worker.php --announce-telur-baru` pada layanan API atau worker untuk menerbitkan pengumuman. Pengulangan perintah dengan rilis yang sama menghasilkan nol pemberitahuan baru. Pengingat harian berjalan melalui worker produksi yang sudah ada.
+
+Pada web, TernaKu menyambungkan notifikasi secara otomatis jika browser sudah memberikan izin. Saat izin belum ditentukan, pengguna masuk lalu mengaktifkan notifikasi dari layar utama dan memilih **Izinkan** pada permintaan browser. Pengguna iPhone dapat melakukannya dari TernaKu yang ditambahkan ke Layar Utama pada iOS 16.4 atau lebih baru.
+
+## Notifikasi transaksi dan harga
 
 Web Push memberi notifikasi ketika admin menyimpan harga, termasuk ketika nominalnya sama. Penjadwalan harga tetap mengikuti `effective_at`; pemberitahuan menyebut tanggal mulai berlaku. Notifikasi berjalan melalui layanan browser walaupun halaman TernaKu ditutup. Pengiriman perangkat tetap bergantung pada izin notifikasi, koneksi, dan aturan sistem HP.
 

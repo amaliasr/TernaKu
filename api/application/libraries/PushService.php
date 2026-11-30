@@ -61,8 +61,8 @@ class PushService {
         return ['endpoint'=>$endpoint,'keys'=>['p256dh'=>$keys['p256dh'],'auth'=>$keys['auth']],'contentEncoding'=>'aes128gcm'];
     }
     private function requireEnabled(): void { if(!self::validConfig($this->config)) throw new ApiProblem('Notifikasi HP belum diaktifkan oleh pengelola hosting.',503); }
-    private function active(string $userId): bool {
-        $active=$this->query('SELECT active FROM users WHERE id=? AND deleted_at IS NULL',[$userId])->fetchColumn();
+    private function active(string $userId,?string $role=null): bool {
+        $active=$this->query('SELECT active FROM users WHERE id=? AND deleted_at IS NULL'.($role===null?'':' AND role=?'),$role===null?[$userId]:[$userId,$role])->fetchColumn();
         $registration=$this->query("SELECT data FROM records WHERE kind='registration' AND user_id=? LIMIT 1",[$userId])->fetchColumn();
         return (bool)$active && (!$registration || (json_decode($registration,true)['status']??'pending')==='approved');
     }
@@ -150,14 +150,14 @@ class PushService {
         foreach(['good_price','skm_price','skm_new_price','cracked_price','pricing_mode'] as $field) if(array_key_exists($field,$price)) $payload[$field]=$price[$field];
         $this->broadcast($payload,$this->activeRecipients());
     }
-    public function activeRecipients(): array {
+    public function activeRecipients(?string $role=null): array {
         return $this->query("SELECT u.id FROM users u WHERE u.active=1 AND u.deleted_at IS NULL AND NOT EXISTS (
             SELECT 1 FROM records r WHERE r.user_id=u.id AND r.kind='registration'
             AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.data,'$.status')),'pending')<>'approved'
-        )")->fetchAll(PDO::FETCH_COLUMN);
+        )".($role===null?'':' AND u.role=?'),$role===null?[]:[$role])->fetchAll(PDO::FETCH_COLUMN);
     }
     /** Enqueue per device now; the sender performs network delivery after commit. */
-    public function broadcast(array $payload,array $recipients): void {
+    public function broadcast(array $payload,array $recipients,?int $expiresAt=null): void {
         if(!$this->db->inTransaction()) throw new LogicException('Notifications must share the business transaction.');
         $activeUsers=array_fill_keys($recipients,true);
         foreach($this->query("SELECT data FROM records WHERE kind='push_subscription'")->fetchAll(PDO::FETCH_COLUMN) as $raw) {
@@ -166,13 +166,13 @@ class PushService {
                 $this->query("DELETE FROM records WHERE id=? AND kind='push_subscription' AND data=?",[$sub['id'],$raw]);
                 continue;
             }
-            if(isset($activeUsers[$sub['user_id']])) $this->enqueue($sub,$payload['id'],$payload);
+            if(isset($activeUsers[$sub['user_id']])) $this->enqueue($sub,$payload['id'],$payload,$expiresAt);
         }
     }
-    private function enqueue(array $sub,string $eventId,array $payload): void {
+    private function enqueue(array $sub,string $eventId,array $payload,?int $expiresAt=null): void {
         $id='pj_'.substr(hash('sha256',$eventId.'|'.$sub['id'].'|'.$sub['binding_id']),0,32);
         $job=['id'=>$id,'subscription_id'=>$sub['id'],'binding_id'=>$sub['binding_id'],'user_id'=>$sub['user_id'],'event_id'=>$eventId,
-            'payload'=>$payload+['user_id'=>$sub['user_id'],'binding_id'=>$sub['binding_id']],'attempts'=>0,'expires_at'=>time()+604800];
+            'payload'=>$payload+['user_id'=>$sub['user_id'],'binding_id'=>$sub['binding_id']],'attempts'=>0,'expires_at'=>$expiresAt??time()+604800];
         $this->query("INSERT IGNORE INTO records(id,kind,user_id,occurred_at,data) VALUES(?,'push_job',?,NOW(),?)",[$id,$sub['user_id'],self::json($job)]);
     }
     public function test(string $userId,array $input): array {
@@ -199,9 +199,9 @@ class PushService {
             return ['queued'=>true];
         });
     }
-    private function deliver(array $sub,array $payload): array {
+    private function deliver(array $sub,array $payload,int $expiresAt): array {
         if($this->sender) return ($this->sender)($sub,$payload);
-        if(isset($sub['platform'])) return ($this->nativeSender ??= new NativePushTransport())->send($sub,$payload);
+        if(isset($sub['platform'])) return ($this->nativeSender ??= new NativePushTransport())->send($sub,$payload,$expiresAt);
         if(!self::validConfig($this->config)) throw new RuntimeException('Web Push unavailable');
         $endpoint=self::endpoint($sub['endpoint']); $host=parse_url($endpoint,PHP_URL_HOST); $addresses=[];
         foreach(dns_get_record($host,DNS_A|DNS_AAAA) ?: [] as $record) {
@@ -210,7 +210,7 @@ class PushService {
         }
         if(!$addresses) return ['success'=>false,'expired'=>false,'status'=>0];
         $ip=$addresses[0]; if(str_contains($ip,':')) $ip='['.$ip.']';
-        $webPush=new Minishlink\WebPush\WebPush(['VAPID'=>$this->config],['TTL'=>604800,'urgency'=>'high'],4,[
+        $webPush=new Minishlink\WebPush\WebPush(['VAPID'=>$this->config],['TTL'=>max(0,$expiresAt-time()),'urgency'=>'high'],4,[
             'allow_redirects'=>false,'connect_timeout'=>2,'timeout'=>4,'verify'=>true,'proxy'=>'',
             'curl'=>[CURLOPT_RESOLVE=>[$host.':443:'.$ip],CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS],
         ]);
@@ -234,9 +234,9 @@ class PushService {
                 $obsoletePrice=($job['payload']['type']??null)==='price.updated' && ($job['payload']['pricing_mode']??null)!=='shared_good'
                     && $this->query("SELECT id FROM records WHERE kind='price' AND occurred_at<=NOW() AND JSON_UNQUOTE(JSON_EXTRACT(compact_data,'$.pricing_mode'))='shared_good' LIMIT 1")->fetchColumn()!==false;
                 if($obsoletePrice) $job['cancel_reason']='obsolete_pricing_policy';
-                if(!$obsoletePrice && $sub && $sub['binding_id']===$job['binding_id'] && $this->active($job['user_id']) && $job['expires_at']>time() &&
+                if(!$obsoletePrice && $sub && $sub['binding_id']===$job['binding_id'] && $this->active($job['user_id'],$job['payload']['recipient_role']??null) && $job['expires_at']>time() &&
                     (!isset($sub['subscription']['platform']) || $this->liveSession($job['user_id'],$sub['session_hash']))) {
-                    try { $report=$this->deliver($sub['subscription'],$job['payload']); }
+                    try { $report=$this->deliver($sub['subscription'],$job['payload'],$job['expires_at']); }
                     catch(Throwable $e) { $report=['success'=>false,'expired'=>false,'status'=>0]; }
                     $job['attempts']++; $job['last_status']=(int)$report['status'];
                     if($report['success']) $kind='push_sent';

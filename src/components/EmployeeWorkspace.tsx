@@ -42,7 +42,7 @@ import { notificationDateTime } from "@/lib/notification-format";
 import EntryModal from "./EntryModal";
 import type { SaleStart } from "./SaleStockSource";
 import InstallApp from "./InstallApp";
-import PushNotifications from "./PushNotifications";
+import PushNotifications, { WebPushInvitation } from "./PushNotifications";
 import ThemeToggle from "./ThemeToggle";
 import ProfileSettings from "./ProfileSettings";
 import Avatar from "./Avatar";
@@ -315,6 +315,7 @@ export default function EmployeeWorkspace() {
       </section>
 
       <main className={styles.main} id="main-content">
+        <WebPushInvitation />
         {(error || notice) && (
           <div className={styles.warning} role="alert">
             <p>{notice || error}</p>

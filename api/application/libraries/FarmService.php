@@ -4,6 +4,7 @@ require_once __DIR__.'/UsernameService.php';
 require_once __DIR__.'/AccountPolicyService.php';
 require_once __DIR__.'/StockCheckSchema.php';
 require_once __DIR__.'/StockCheckWorkflow.php';
+require_once __DIR__.'/ScheduledNotices.php';
 require_once __DIR__.'/EggTypes.php';
 require_once __DIR__.'/EggTypesSchema.php';
 require_once __DIR__.'/SharedGoodPriceMigration.php';
@@ -14,7 +15,7 @@ class ApiProblem extends RuntimeException {
     public function __construct(string $message, int $status = 422) { parent::__construct($message); $this->status = $status; }
 }
 class FarmService {
-    use StockCheckWorkflow;
+    use StockCheckWorkflow, ScheduledNotices;
     private PDO $db;
     private array $actor = [];
     private string $authTokenHash = '';

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-async function worker() {
+async function worker(windows: unknown[] = []) {
   const handlers: Record<string, (event: any) => void> = {};
   const notices: { title: string; options: any }[] = [];
   const opened: string[] = [];
@@ -20,7 +20,7 @@ async function worker() {
         },
       },
       clients: {
-        matchAll: async () => [],
+        matchAll: async () => windows,
         openWindow: async (url: string) => {
           opened.push(url);
         },
@@ -80,6 +80,39 @@ test("push notice and click always lead to TernaKu, never an external payload UR
   await work;
   assert.equal(closed, true);
   assert.deepEqual(opened, ["/"]);
+});
+
+test("daily reminders and release announcements keep their own tags and open the intended screen", async () => {
+  const { handlers, notices, opened } = await worker();
+  for (const [type, tag, url] of [
+    ["daily.reminder", "prices-20261130", "/#prices"],
+    ["daily.reminder", "stock-20261130", "/#employee-sales"],
+    ["app.updated", "telur-baru", "/"],
+  ]) {
+    let work: Promise<void> | undefined;
+    const waitUntil = (value: Promise<void>) => { work = value; };
+    handlers.push({ data: { json: () => ({ type, tag, title: "TernaKu", body: tag, url }) }, waitUntil });
+    await work;
+    const latest = notices.at(-1)!;
+    assert.equal(latest.options.tag, tag);
+    assert.equal(latest.options.body, tag);
+    handlers.notificationclick({ notification: { data: latest.options.data, close() {} }, waitUntil });
+    await work;
+    assert.equal(opened.at(-1), url);
+  }
+});
+
+test("notification clicks focus a running app and delegate routing without reloading its draft", async () => {
+  const messages: {type: string; url: string}[] = [];
+  let focused = false;
+  const { handlers, opened } = await worker([{ url: "https://ternaku.test/#employee-production", async focus() { focused = true; }, postMessage(value: typeof messages[number]) { messages.push(value); } }]);
+  let work: Promise<void> | undefined;
+  handlers.notificationclick({ notification: { data: { url: "/#employee-sales" }, close() {} }, waitUntil: (value: Promise<void>) => { work = value; } });
+  await work;
+  assert.equal(focused, true);
+  assert.equal(messages[0].url, "/#employee-sales");
+  assert.equal(messages[0].type, "ternaku:open-from-push");
+  assert.equal(opened.length, 0);
 });
 
 test("detailed multiline notifications keep their quantities, payment and second-precise time", async () => {

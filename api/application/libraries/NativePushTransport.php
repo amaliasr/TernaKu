@@ -86,7 +86,8 @@ final class NativePushTransport {
             return [$body['access_token'],$now+min(3600,(int)$body['expires_in'])];
         });
     }
-    public function send(array $device,array $payload): array {
+    public function send(array $device,array $payload,?int $expiresAt=null): array {
+        $expiresAt??=time()+604800;
         if(!self::ready($device['platform'])) throw new RuntimeException('Native push provider unavailable.');
         $config=self::config($device['platform']);
         if(!$config) throw new RuntimeException('Native push provider unavailable.');
@@ -94,7 +95,7 @@ final class NativePushTransport {
             $data=array_map('strval',$payload);
             // Notification messages are always collapsible. The Android service
             // posts each distinct data-only price event to its high-importance channel.
-            $message=['token'=>$device['token'],'data'=>$data,'android'=>['priority'=>'HIGH','ttl'=>'604800s','restricted_package_name'=>'com.rstudiohub.ternaku']];
+            $message=['token'=>$device['token'],'data'=>$data,'android'=>['priority'=>'HIGH','ttl'=>max(0,$expiresAt-time()).'s','restricted_package_name'=>'com.rstudiohub.ternaku']];
             $response=$this->http()->request('POST','https://fcm.googleapis.com/v1/projects/'.$config['project'].'/messages:send',[
                 'headers'=>['Authorization'=>'Bearer '.$this->googleToken($config)],'json'=>['message'=>$message]]);
             $body=json_decode((string)$response->getBody(),true);
@@ -107,7 +108,7 @@ final class NativePushTransport {
             $host=$device['environment']==='sandbox'?'api.sandbox.push.apple.com':'api.push.apple.com';
             $response=$this->http()->request('POST','https://'.$host.'/3/device/'.$device['token'],[
                 'version'=>2.0,'headers'=>['authorization'=>'bearer '.$bearer,'apns-topic'=>$config['bundle'],'apns-push-type'=>'alert','apns-priority'=>'10',
-                    'apns-expiration'=>(string)(time()+604800),'apns-collapse-id'=>substr($payload['tag'],0,64)],
+                    'apns-expiration'=>(string)$expiresAt,'apns-collapse-id'=>substr($payload['tag'],0,64)],
                 'json'=>$payload+['aps'=>['alert'=>['title'=>$payload['title'],'body'=>$payload['body']],'sound'=>'default']]]);
             $body=json_decode((string)$response->getBody(),true);
             $expired=$response->getStatusCode()===410 || ($body['reason']??null)==='BadDeviceToken';

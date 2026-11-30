@@ -616,6 +616,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   );
   const logout = useCallback(async () => {
     const token = tokenRef.current;
+    const closingUser = userRef.current?.id;
     // The server must remove this session's native push bindings before another
     // employee takes over the device, even if the HTTP request needs a retry.
     const native = mode === "live" && token && nativePlatform();
@@ -642,7 +643,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
             /* Local credentials are removed even if the network is unavailable. */
           })
         : Promise.resolve();
-      await Promise.all([revoke, detachBrowserPush()]);
+      await Promise.all([revoke, detachBrowserPush(closingUser)]);
     }
   }, [invalidateSession]);
   const pushRequest = useCallback(
