@@ -800,7 +800,7 @@ function FeedUseForm({ onSave, busy, onClose }: FormProps) {
     <FormShell
       busy={busy}
       onClose={onClose}
-      label="Catat pemakaian"
+      label="Simpan pemberian pakan"
       onSubmit={(e) => {
         e.preventDefault();
         const data = dataFrom(e.currentTarget);
@@ -812,7 +812,7 @@ function FeedUseForm({ onSave, busy, onClose }: FormProps) {
       }}
     >
       <div className="row g-3">
-        <Field className="col-sm-6" label="Tanggal pemakaian">
+        <Field className="col-sm-6" label="Tanggal pemberian pakan">
           <input
             type="date"
             name="date"
@@ -822,7 +822,7 @@ function FeedUseForm({ onSave, busy, onClose }: FormProps) {
             required
           />
         </Field>
-        <Field className="col-sm-6" label="Kandang penerima">
+        <Field className="col-sm-6" label="Kandang yang diberi pakan">
           <select name="barn_id" className="form-select" required>
             <option value="">Pilih kandang ayam</option>
             {state.barns.map((b) => (
@@ -851,7 +851,7 @@ function FeedUseForm({ onSave, busy, onClose }: FormProps) {
         </Field>
         <Field
           className="col-12"
-          label="Jumlah pemakaian (kg)"
+          label="Berat pakan yang diberikan (kg)"
           hint={`Stok tersedia: ${number(stock)} kg`}
         >
           <input
@@ -1130,8 +1130,8 @@ const config: Record<
     form: FeedPurchaseForm,
   },
   "feed.use": {
-    title: "Pemakaian pakan",
-    subtitle: "Alokasikan pakan ke kandang yang tepat.",
+    title: "Catat pemberian pakan",
+    subtitle: "Pilih kandang dan masukkan berat pakan yang diberikan.",
     form: FeedUseForm,
   },
 };
@@ -1203,7 +1203,6 @@ function EntryBody({kind, onClose, onSaved, saleStart}: EntryProps) {
     "user",
     "barn",
     "feed.create",
-    "feed.purchase",
   ].includes(kind);
   const clearUnconfirmed = () => {
     if (user && kind === "sale") {

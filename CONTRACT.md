@@ -30,7 +30,7 @@ When the API advertises `X-Ternaku-Photo-Upload: multipart`, send photo commands
 - Cattle management: Coming Soon only.
 
 - feed.create ADMIN: `{name,unit,min_stock}` unit kg, initial 0.
-- feed.purchase ADMIN accepts `{date,supplier,items:[{feed_id,quantity,unit_price}],paid,due_date?,notes}`. Create the numbered invoice, calculate its total and add the purchased stock.
+- `feed.purchase` accepts `{date,supplier,items:[{feed_id,quantity,unit_price}],paid,due_date?,notes}` from any authenticated account. It records the purchaser, creates the numbered invoice and adds the purchased stock. Employees see their own purchases and usage. Supplier invoice payments and due-date changes remain admin-only.
 - feed.payment ADMIN accepts `{id,amount,expected_paid,method?}` for a supplier installment or final settlement. Check the expected total and outstanding amount under the invoice lock. This payment only updates the invoice. feed.due ADMIN accepts `{id,due_date}` on an open supplier invoice.
 - Both invoice types retain `payments[]` with kind (`initial` or `installment`), amount, recording timestamp, actor and optional method (`cash`, `transfer`, `qris`). The paid amount of a legacy invoice can predate detailed history. Only display a payment time for an actual recorded entry.
 - feed.use: `{date,feed_id,barn_id,quantity,notes}` consume quantity <= available locked feed balance.

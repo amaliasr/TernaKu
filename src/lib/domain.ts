@@ -356,7 +356,7 @@ export function visibleState(state: State, user: User | null): State {
       (m) => m.user_id === user.id,
     ),
     activity: [],
-    feed_purchases: [],
+    feed_purchases: state.feed_purchases.filter((f) => f.user_id === user.id),
     feed_usages: state.feed_usages.filter((f) => f.user_id === user.id),
     inventory: allEggStock(state),
     feed_inventory: Object.fromEntries(
@@ -1401,7 +1401,6 @@ export function executeCommand(
       break;
     }
     case "feed.purchase": {
-      admin(user);
       const items = list(payload.items).map((item) => {
         const feed = find(state.feeds, item.feed_id, "Pakan");
         const quantity = numeric(item.quantity, "Jumlah pembelian", true);
@@ -1413,6 +1412,7 @@ export function executeCommand(
           total: Math.round(quantity * unit_price),
         };
       });
+      assert(items.length > 0 && items.length <= 100, "Pembelian harus memiliki 1–100 item.");
       const total = totalAmount(items.reduce((sum, i) => sum + i.total, 0));
       const paid = numeric(payload.paid ?? 0, "Nominal dibayar", false, true);
       assert(paid <= total, "Pembayaran tidak boleh melebihi total pembelian.");

@@ -48,6 +48,7 @@ import ProfileSettings from "./ProfileSettings";
 import Avatar from "./Avatar";
 import ImagePreview from "./ImagePreview";
 import PendingHarvest from "./PendingHarvest";
+import EmployeeFeed from "./EmployeeFeed";
 import StockChecks from "./StockChecks";
 import { usePageNavigation } from "@/lib/navigation";
 import Modules from "./Modules";
@@ -78,6 +79,7 @@ const tabs = [
   { id: "production", label: "Panen", icon: Egg },
   { id: "sales", label: "Jual", icon: ShoppingBag },
   { id: "stock", label: "Gudang", icon: Package },
+  { id: "feed", label: "Pakan", icon: Wheat },
 ] as const;
 const pageNames: Record<Page, string> = {
   home: "Beranda",
@@ -213,7 +215,7 @@ export default function EmployeeWorkspace() {
         second: "2-digit",
       }).format(new Date(priceSync.lastSuccessAt))
     : null;
-  const optionalPage = ["feed", "reports", "corrections"].includes(page);
+  const optionalPage = ["reports", "corrections"].includes(page);
 
   async function reload() {
     setRefreshing(true);
@@ -452,9 +454,6 @@ export default function EmployeeWorkspace() {
                   <button onClick={() => setProfileOpen(true)}>
                     <Avatar user={user} size="sm" /> Profil dan pengaturan{" "}
                     <ArrowRight size={17} />
-                  </button>
-                  <button onClick={() => go("feed")}>
-                    <Wheat size={21} /> Pakan ternak <ArrowRight size={17} />
                   </button>
                   <button onClick={() => go("reports")}>
                     <ClipboardList size={21} /> Laporan saya{" "}
@@ -771,6 +770,8 @@ export default function EmployeeWorkspace() {
             )}
           </>
         )}
+
+        {page === "feed" && <EmployeeFeed onEntry={setModal} />}
 
         {optionalPage && (
           <section className={styles.optionalPage}>
