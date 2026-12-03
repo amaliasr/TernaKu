@@ -531,8 +531,16 @@
 .historyFilters .employeeFilter, .historyFilters > button { grid-column: 1 / -1; }
 .historyFilters > button { padding: 4px 0; }
 .rangeLabel { margin: 16px 0 0; font-size: calc(12px * var(--font-scale, 1)); color: #65745f; }
-.scopeNote { padding: 14px; background: #eaf2e5; color: #376b43; border-radius: 12px; font-size: calc(13px * var(--font-scale, 1)); }
-.record p.recordOwner { color: #435f3c; margin-top: 12px; }
+.recordOwner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+}
+.recordOwner div { min-width: 0; }
+.recordOwner small, .recordOwner strong { display: block; }
+.recordOwner small { color: #506347; font-size: calc(11px * var(--font-scale, 1)); }
+.recordOwner strong { color: #1d6341; font-size: calc(14px * var(--font-scale, 1)); font-weight: 700; overflow-wrap: anywhere; }
 .notificationActions { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .notificationActions p { margin: 0; }
 .notifications .notificationActions button { justify-content: center; padding: 12px; border: 1px solid #d5dfcd; background: #f1f5ed; min-height: 52px; }
@@ -725,6 +733,8 @@
 }
 .sectionHeading h2 {
   margin: 0;
+  font-size: calc(16px * var(--font-scale, 1));
+  font-weight: 600;
 }
 .sectionHeading > span {
   font-size: calc(11px * var(--font-scale, 1));
@@ -1173,7 +1183,7 @@
   border-color: #3a503b;
   color: #dcebd2;
 }
-:global(html[data-theme="dark"]) :is(.historyLink small, .historyFilters label, .rangeLabel, .record p.recordOwner) { color: #b0c29f; }
+:global(html[data-theme="dark"]) :is(.historyLink small, .historyFilters label, .rangeLabel, .recordOwner small) { color: #b0c29f; }
+:global(html[data-theme="dark"]) .recordOwner strong { color: #b6e6a2; }
 :global(html[data-theme="dark"]) .historyTabs button[aria-pressed="true"] { background: #386645; border-color: #6b9965; color: #f1f7ed; }
-:global(html[data-theme="dark"]) .scopeNote { background: #263d2c; color: #c4dfb7; }
 :global(html[data-theme="dark"]) .notifications .notificationActions button { background: #263d2c; border-color: #49613f; }

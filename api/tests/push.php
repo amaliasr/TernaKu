@@ -110,8 +110,8 @@ try {
     $push->drain(20);
     $activities=array_values(array_filter(array_slice($deliveries,$deliveryStart),fn($d)=>$d['type']==='farm.activity'));
     $kinds=array_column($activities,'activity'); sort($kinds);
-    checkPush($kinds===['pickup.return','production.create','production.receive','sale.create','stock.add']
-        && count(array_unique(array_column($activities,'tag')))===5,'each manual harvest, receipt, return, sale and addition sends once; a count or correction does not send');
+    checkPush($kinds===['pickup.return','production.create','production.receive','record.edit','sale.create','stock.add']
+        && count(array_unique(array_column($activities,'tag')))===6,'each manual harvest, receipt, return, sale, edit and addition sends once; a stock count does not send');
     $sales=array_values(array_filter($activities,fn($d)=>$d['activity']==='sale.create'));
     checkPush(str_contains($sales[0]['body'],'0,18 kg') && str_contains($sales[0]['body'],'Telur Baru:') && !str_contains($sales[0]['body'],'SKM') && !str_contains(json_encode($activities),'RAHASIA') && !str_contains(json_encode($activities),'data:image')
         && str_contains($sales[0]['body'],"Total penjualan: Rp1.680\nDibayar: Rp0\nSisa tagihan: Rp1.680\nPembayaran: Belum lunas | Tunai\nStok: Gudang")
@@ -119,6 +119,9 @@ try {
     $saleNotice=json_decode($db->query("SELECT data FROM records WHERE kind='notification' AND user_id='push_employee' AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.activity'))='sale.create'")->fetchColumn(),true);
     checkPush($saleNotice['message']===$sales[0]['body'] && str_contains($sales[0]['body'],'Tercatat: '.NotificationText::dateTime($saleNotice['created_at'])),'sale push and inbox preserve the identical event timestamp and complete text');
     $byActivity=array_column($activities,null,'activity');
+    checkPush($byActivity['record.edit']['title']==='Catatan penjualan diedit'
+        && str_contains($byActivity['record.edit']['body'],'Tanggal transaksi: '.NotificationText::businessDate($sale['date']))
+        && str_contains($byActivity['record.edit']['body'],'Diedit: '),'sale edit push includes the transaction date and changed time without customer details or correction reason');
     checkPush(str_ends_with($byActivity['production.create']['body'],'Gudang: Menunggu diterima')
         && str_ends_with($byActivity['production.receive']['body'],'Gudang: Sudah masuk')
         && str_contains($byActivity['pickup.return']['body'],'Jumlah: 3 butir, 0,18 kg, 0 krat')

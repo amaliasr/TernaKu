@@ -113,6 +113,20 @@ test("warehouse return and additions keep existing titles and show actual delta 
   }
 });
 
+test("edit notices describe the editor and actual date for each record without private details", () => {
+  for (const [entity, label] of [
+    ["production", "panen"],
+    ["sale", "penjualan"],
+    ["pickup", "gudang"],
+    ["stock_movement", "gudang"],
+  ] as const) {
+    assert.deepEqual(farmNotification({ activity: "record.edit", entity, items: [], date: "2026-11-08" }, "Sari Wulandari", recordedAt), {
+      title: `Catatan ${label} diedit`,
+      message: `Sari memperbarui catatan ${label}.\nTanggal transaksi: 08/11/2026\nDiedit: 09/11/2026 08:15:30 WIB`,
+    });
+  }
+});
+
 test("price notice has actor, saved/effective exact times, shared good price and explicit free bentes", () => {
   assert.deepEqual(priceNotification({ good_price: 28000, cracked_price: 0, created_at: recordedAt, effective_at: "2026-11-10T09:30:05+07:00" }, "Amalia Safira"), {
     title: "Harga telur diperbarui",

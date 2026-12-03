@@ -64,7 +64,21 @@ export interface Barn {
   capacity: number;
   notes: string;
 }
-export interface Production {
+export interface RecordEdit {
+  edited_at: string;
+  edited_by: string;
+  editor_name: string;
+  reason: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}
+export interface EditableRecord {
+  edited_at?: string;
+  edited_by?: string;
+  edit_locked?: boolean;
+  edit_history?: RecordEdit[];
+}
+export interface Production extends EditableRecord {
   id: string;
   harvest_id?: string;
   date: string;
@@ -84,7 +98,7 @@ export interface Production {
   stocked_at?: string | null;
   stocked_by?: string | null;
 }
-export interface Pickup {
+export interface Pickup extends EditableRecord {
   id: string;
   date: string;
   user_id: string;
@@ -114,7 +128,7 @@ export interface SaleItem {
   is_free?: boolean;
   total: number;
 }
-export interface Sale extends InvoiceLedger {
+export interface Sale extends InvoiceLedger, EditableRecord {
   id: string;
   number: string;
   date: string;
@@ -134,6 +148,16 @@ export interface Sale extends InvoiceLedger {
   photo_ref?: MediaReference;
   created_at: string;
   locked: boolean;
+}
+export type TeamOwner = Pick<User, "id" | "name" | "photo" | "photo_ref" | "deleted_at">;
+export type TeamProduction = Pick<Production, "id" | "date" | "user_id" | "barn_id" | "category" | "eggs" | "kg" | "trays" | "created_at" | "stocked_at" | "edited_at">;
+export type TeamSale = Pick<Sale, "id" | "date" | "user_id" | "created_at" | "total" | "edited_at"> & {
+  items: Pick<SaleItem, "id" | "category" | "kg" | "unit_price">[];
+};
+export interface TeamActivity {
+  productions: TeamProduction[];
+  sales: TeamSale[];
+  owners: TeamOwner[];
 }
 export interface Price {
   id: string;
@@ -183,7 +207,7 @@ export interface FeedUsage {
   user_id: string;
 }
 export type FarmActivity = "sale.create" | "production.create" | "production.stocked"
-  | "production.receive" | "pickup.return" | "stock.add";
+  | "production.receive" | "pickup.return" | "stock.add" | "record.edit";
 export interface Notification {
   id: string;
   user_id: string;
@@ -209,9 +233,10 @@ export interface Activity {
 }
 export type RecordEntity = "production" | "pickup" | "sale";
 export type StockAdjustmentMethod = "count" | "add" | "subtract";
-export interface StockMovement {
+export interface StockMovement extends EditableRecord {
   /** This movement was posted after SKM and SKM Baru began sharing a balance. */
   warehouse_pool?: boolean;
+  receipt_date_edited?: boolean;
   id: string;
   date: string;
   created_at: string;

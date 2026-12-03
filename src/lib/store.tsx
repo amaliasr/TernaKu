@@ -33,6 +33,7 @@ import { deviceRequest, nativePlatform, type PushRoute } from "./native-push";
 import { demoLoginUser, demoPasswordMatches, parseDemoCredentials, persistDemoData, renameDemoCredential, type DemoCredentials } from "./demo-credentials";
 import { withUsernames } from "./usernames";
 import { applyDemoWrite, withDemoWriteLock } from "./demo-writes";
+import { demoTeamActivity } from "./team-activity";
 import {
   AUTH_SESSION_KEY,
   clearSession,
@@ -53,6 +54,7 @@ import type {
   RegistrationInput,
   RegistrationResult,
   State,
+  TeamActivity,
   User,
 } from "./types";
 
@@ -85,6 +87,7 @@ interface FarmContextValue {
     requestId?: string,
   ) => Promise<State>;
   loadMedia: (reference: MediaReference) => Promise<Blob>;
+  teamActivity: (from: string, to: string, signal?: AbortSignal) => Promise<TeamActivity>;
   refresh: () => Promise<void>;
   pushRequest: <T>(
     action: PushRoute,
@@ -138,8 +141,12 @@ async function request<T>(
   token: string | null,
   body?: unknown,
   photoForm?: FormData,
+  signal?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   const timeout = setTimeout(() => controller.abort(), requestTimeout(path, body));
   try {
     const response = await fetch(`${API_URL}${path}`, {
@@ -173,6 +180,7 @@ async function request<T>(
     throw cause;
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -678,6 +686,25 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     },
     [invalidateSession],
   );
+  const teamActivity = useCallback(async (from: string, to: string, signal?: AbortSignal): Promise<TeamActivity> => {
+    if (!userRef.current) throw new Error("Masuk dulu untuk melihat catatan tim.");
+    if (mode === "demo") return demoTeamActivity(stateRef.current, from, to);
+    const token = tokenRef.current;
+    if (!token) throw new Error("Masuk dulu untuk melihat catatan tim.");
+    const epoch = authEpoch.current;
+    const currentSession = () => tokenRef.current === token && authEpoch.current === epoch;
+    const params = new URLSearchParams({ from, to });
+    try {
+      const data = await request<TeamActivity>(`/team/activity?${params}`, token, undefined, undefined, signal);
+      if (!currentSession()) throw new Error("Akun berubah. Buka kembali catatan tim.");
+      if (!Array.isArray(data?.productions) || !Array.isArray(data?.sales) || !Array.isArray(data?.owners))
+        throw new Error("Catatan tim belum dapat dibuka. Coba lagi.");
+      return data;
+    } catch (cause) {
+      if (currentSession() && isExpiredSession(cause)) invalidateSession();
+      throw cause;
+    }
+  }, [invalidateSession]);
   const command = useCallback(
     async (action: string, payload: CommandPayload, requestId?: string): Promise<State> => {
       const currentUser = userRef.current;
@@ -857,6 +884,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
         logout,
         command,
         loadMedia,
+        teamActivity,
         refresh,
       }}
     >

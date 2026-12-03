@@ -9,13 +9,14 @@ require_once __DIR__.'/EggTypes.php';
 require_once __DIR__.'/EggTypesSchema.php';
 require_once __DIR__.'/SharedGoodPriceMigration.php';
 require_once __DIR__.'/BarnSetup.php';
+require_once __DIR__.'/RecordEdits.php';
 /** TernaKu transactional domain service; used by CI3 and the CLI installer. */
 class ApiProblem extends RuntimeException {
     public int $status;
     public function __construct(string $message, int $status = 422) { parent::__construct($message); $this->status = $status; }
 }
 class FarmService {
-    use StockCheckWorkflow, ScheduledNotices;
+    use StockCheckWorkflow, ScheduledNotices, RecordEdits;
     private PDO $db;
     private array $actor = [];
     private string $authTokenHash = '';
@@ -346,10 +347,57 @@ class FarmService {
             $this->db->commit(); return $data;
         } catch(Throwable $e) { $this->db->rollBack(); throw $e; }
     }
+    public function teamActivity($from, $to): array {
+        $today = $this->stockCheckToday();
+        $firstDay = substr($this->stockCheckReadStart(), 0, 10);
+        foreach ([$from, $to] as $day) {
+            $parsed = is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $day) ? DateTimeImmutable::createFromFormat('!Y-m-d', $day) : false;
+            if (!$parsed || $parsed->format('Y-m-d') !== $day || $day < $firstDay || $day > $today) {
+                throw new ApiProblem('Pilih tanggal dalam 30 hari terakhir (WIB).');
+            }
+        }
+        if ($from > $to) throw new ApiProblem('Tanggal akhir harus sama atau setelah tanggal mulai.');
+        $until = (new DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d');
+        $state = ['productions'=>[], 'sales'=>[], 'owners'=>[]];
+        $owners = [];
+        $fields = ['id','user_id','date','created_at','edited_at'];
+        foreach (['production'=>'productions', 'sale'=>'sales'] as $kind=>$collection) {
+            $rows = $this->query('SELECT compact_data FROM records WHERE kind=? AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at DESC, sequence DESC',
+                [$kind,$from.' 00:00:00',$until.' 00:00:00'])->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($rows as $raw) {
+                $row = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+                if ($kind === 'production') {
+                    $row = array_intersect_key($row,array_flip([...$fields, 'barn_id','category','eggs','kg','trays','stocked_at']));
+                } else {
+                    $items = array_map(static fn(array $item): array => array_intersect_key($item,array_flip(['id','category','eggs','kg','trays','unit_price'])), $row['items']);
+                    $row = array_intersect_key($row,array_flip([...$fields,'total'])) + ['items'=>$items];
+                }
+                $state[$collection][] = $row;
+                if (!empty($row['user_id'])) $owners[$row['user_id']] = true;
+            }
+        }
+        if ($owners !== []) {
+            $ids = array_keys($owners);
+            $params = implode(',',array_fill(0,count($ids),'?'));
+            $state['owners'] = $this->query("SELECT u.id,u.name,u.deleted_at,r.photo_version FROM users u LEFT JOIN records r ON r.kind='user_profile' AND r.user_id=u.id WHERE u.id IN ($params) ORDER BY u.name", $ids)->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($state['owners'] as &$owner) {
+                if (!empty($owner['photo_version'])) {
+                    $owner['photo_ref'] = ['kind'=>'profile','id'=>$owner['id'],'version'=>$owner['photo_version']];
+                }
+                unset($owner['photo_version']);
+            }
+            unset($owner);
+        }
+        return $state;
+    }
     public function media(string $kind,string $id): array {
         if(!in_array($kind,['production','sale','profile'],true) || !preg_match('/^[A-Za-z0-9_-]{1,40}$/D',$id)) throw new ApiProblem('Media tidak ditemukan.',404);
         if($kind==='profile') {
-            if($this->actor['role']!=='admin' && $id!==$this->actor['id']) throw new ApiProblem('Foto profil bukan milik Anda.',403);
+            if ($this->actor['role']!=='admin' && $id!==$this->actor['id']) {
+                $inTeam = $this->query("SELECT 1 FROM records WHERE user_id=? AND kind IN ('production','sale') AND occurred_at>=? AND occurred_at<? LIMIT 1",
+                    [$id,$this->stockCheckReadStart(),$this->stockCheckTomorrow()])->fetchColumn();
+                if (!$inTeam) throw new ApiProblem('Foto profil tidak tersedia.',403);
+            }
             $raw=$this->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(data,'$.photo')) FROM records WHERE kind='user_profile' AND user_id=? LIMIT 1",[$id])->fetchColumn();
         } else {
             // Authorize metadata before loading potentially large image bytes.
@@ -462,13 +510,12 @@ class FarmService {
         return $whole+($share-$whole>=0.5 ? 1 : 0);
     }
     /** All writers already hold the command mutex. Allocate from that transaction's stock. */
-    private function resolveSaleEggs(array &$items, string $source, array $pickupBalances): void {
+    private function resolveSaleEggs(array &$items, string $source, array $pickupBalances, ?array $warehouseBalances = null): void {
         $groups=[];
         foreach($items as $index=>$item) {
-            $key=$source==='warehouse' ? $item['category'] : $item['pickup_id'];
+            $key=$source==='warehouse' ? EggTypes::warehouseCategory($item['category']) : $item['pickup_id'];
             $groups[$key][]=$index;
         }
-        $warehouseBalances=null;
         foreach($groups as $key=>$indices) {
             $manualEggs=0;
             $manualGrams=0;
@@ -641,7 +688,7 @@ class FarmService {
         $this->notifyFarmActivity('production.receive',['date'=>$first['date'],'items'=>array_values($rows)],$receivedAt);
     }
     private function changes(string $entity,array $changes): array {
-        $allowed=['production'=>['eggs','kg','trays','notes'],'pickup'=>['eggs','kg','trays','notes','area'],'sale'=>['notes','customer','items']];
+        $allowed=['production'=>['date','eggs','kg','trays','notes','barn_id'],'pickup'=>['date','eggs','kg','trays','notes','area'],'sale'=>['date','notes','customer','phone','items']];
         if(!isset($allowed[$entity]) || !$changes || array_diff(array_keys($changes),$allowed[$entity])) throw new ApiProblem('Kolom koreksi tidak didukung. Nilai penjualan dan snapshot harga tidak dapat diubah.');
         $out=[]; foreach($changes as $key=>$value) {
             if($key==='items') {
@@ -650,58 +697,83 @@ class FarmService {
                 foreach($value as $item) {
                     if(!is_array($item) || array_diff(array_keys($item),['id','eggs','kg','trays'])) throw new ApiProblem('Koreksi hanya dapat mengubah kuantitas item; harga dan sumber tidak dapat diganti.');
                     $id=$this->text($item,'id',40,true); if(isset($ids[$id])) throw new ApiProblem('Item koreksi tidak boleh duplikat.'); $ids[$id]=true;
-                    $out['items'][]=['id'=>$id]+$this->quantity($item);
+                    $out['items'][]=['id'=>$id]+$this->quantity($item,true);
                 }
                 continue;
             }
+            if($key==='date') { $out[$key]=$this->date(['date'=>$value]); continue; }
+            if($key==='barn_id') {
+                $barn=$this->text([$key=>$value],$key,40);
+                if($barn!=='') $this->record('barn',$barn);
+                $out[$key]=$barn; continue;
+            }
             $allowZero=$entity==='production' && $this->actor['role']==='admin';
-            $out[$key]=in_array($key,['eggs','kg','trays'],true)?$this->number([$key=>$value],$key,$key==='trays' || $allowZero?0:($key==='kg'?0.001:1),$key!=='kg'):$this->text([$key=>$value],$key,$key==='notes'?2000:190,$key==='customer');
+            if(in_array($key,['eggs','kg','trays'],true)) {
+                $quantity=$this->number([$key=>$value],$key,$key==='trays' || $allowZero?0:($key==='kg'?0.001:1),$key!=='kg');
+                $out[$key]=$key==='kg'?$quantity:(int)$quantity;
+            } else $out[$key]=$this->text([$key=>$value],$key,['notes'=>2000,'phone'=>40][$key]??190,$key==='customer');
         } return $out;
     }
-    private function applyCorrection(string $entity,string $id,string $reason,array $changes,bool $review=false): void {
+    private function applyCorrection(string $entity,string $id,string $reason,array $changes,bool $review=false,?array $editPayload=null): void {
         $r=$this->record($entity,$id,true); $this->owned($r);
-        if($this->actor['role']!=='admin' && ($entity!=='production' || $r['locked'])) throw new ApiProblem('Data ini harus dikoreksi melalui persetujuan admin.',403);
+        if($editPayload!==null) {
+            $this->guardEditVersion($r,$editPayload);
+            $this->assertRecordEditable($entity,$r);
+        } elseif($this->actor['role']!=='admin' && ($entity!=='production' || $r['locked'])) throw new ApiProblem('Data ini harus dikoreksi melalui persetujuan admin.',403);
         $changes=$this->changes($entity,$changes); $updated=array_replace($r,$changes);
         if($entity==='production' && ($updated['eggs']==0 || $updated['kg']==0)
             && ($this->actor['role']!=='admin' || $updated['eggs']!=0 || $updated['kg']!=0 || $updated['trays']!=0)) {
             throw new ApiProblem('Panen kosong hanya dapat dikoreksi admin dengan butir, berat, dan krat semuanya nol.');
         }
+        if($entity==='production') $this->alignHarvestGroup($r,$changes,$reason);
+        $linkedDate=$this->alignStockMovements($entity,$r,$updated,$reason);
         if($entity==='production' && $this->productionStocked($r)) {
             $delta=['eggs'=>(int)($updated['eggs']-$r['eggs']),'kg'=>round($updated['kg']-$r['kg'],3),'trays'=>(int)($updated['trays']-$r['trays'])];
-            $this->stock('egg:'.$r['category'],$delta['eggs'],$delta['kg'],$delta['trays']);
-            if($delta['eggs']!==0 || $delta['kg']!=0 || $delta['trays']!==0) $this->movement('correction',$r,$delta,'Koreksi oleh '.$this->actor['name'].': '.$reason,$this->now());
+            if($delta['eggs'] || $delta['kg'] || $delta['trays']) {
+                $this->stock('egg:'.$r['category'],$delta['eggs'],$delta['kg'],$delta['trays']);
+                $this->movement('correction',$r,$delta,'Koreksi oleh '.$this->actor['name'].': '.$reason,$editPayload!==null?$linkedDate:$this->now());
+            }
         }
         if($entity==='pickup') {
             $available=$this->pickupBalance($r);
             $remaining=['eggs'=>$available['eggs']+$updated['eggs']-$r['eggs'],'kg'=>round($available['kg']+$updated['kg']-$r['kg'],3)];
             $this->checkBalance(['eggs'=>0,'kg'=>0],$remaining);
             $delta=['eggs'=>(int)($r['eggs']-$updated['eggs']),'kg'=>round($r['kg']-$updated['kg'],3),'trays'=>(int)($r['trays']-$updated['trays'])];
-            $this->stock('egg:'.$r['category'],$delta['eggs'],$delta['kg'],$delta['trays']);
-            if($delta['eggs']!==0 || $delta['kg']!=0 || $delta['trays']!==0) $this->movement('correction',$r,$delta,'Koreksi pengambilan oleh '.$this->actor['name'].': '.$reason,$this->now());
+            if($delta['eggs'] || $delta['kg'] || $delta['trays']) {
+                $this->stock('egg:'.$r['category'],$delta['eggs'],$delta['kg'],$delta['trays']);
+                $this->movement('correction',$r,$delta,'Koreksi pengambilan oleh '.$this->actor['name'].': '.$reason,$editPayload!==null?$linkedDate:$this->now());
+            }
         }
         if($entity==='sale' && isset($changes['items'])) {
             if(count($changes['items'])!==count($r['items'])) throw new ApiProblem('Item penjualan tidak boleh ditambah atau dihapus lewat koreksi.');
             $quantities=[]; foreach($changes['items'] as $item) $quantities[$item['id']]=$item;
             $warehouse=($r['stock_source']??'pickup')==='warehouse';
-            $newItems=[]; $reserved=[]; $total=0;
+            $newItems=[]; $pickups=[]; $warehouseBalances=$warehouse?$this->stockBalances(true)['inventory']:null;
             foreach($r['items'] as $item) {
                 if(!isset($quantities[$item['id']])) throw new ApiProblem('ID item koreksi tidak cocok dengan penjualan.');
                 $newItem=array_replace($item,$quantities[$item['id']]);
-                if($newItem['eggs']!=$item['eggs']) unset($newItem['eggs_estimated']);
-                $newItem['total']=round($newItem['kg']*$item['unit_price']); $total+=$newItem['total'];
-                if(!is_finite($total) || $total>1000000000000) throw new ApiProblem('Total transaksi maksimal Rp1.000.000.000.000.');
+                if($newItem['eggs']!==null && $newItem['eggs']!=$item['eggs']) unset($newItem['eggs_estimated']);
                 $newItems[]=$newItem;
-                if(!$warehouse) {
-                    $pid=$item['pickup_id']; $used=$reserved[$pid]??['eggs'=>0,'kg'=>0]; $reserved[$pid]=['eggs'=>$used['eggs']+$newItem['eggs'],'kg'=>round($used['kg']+$newItem['kg'],3)];
+                if($warehouse) {
+                    $category=EggTypes::warehouseCategory($item['category']);
+                    $warehouseBalances[$category]['eggs']+=$item['eggs'];
+                    $warehouseBalances[$category]['kg']=round($warehouseBalances[$category]['kg']+$item['kg'],3);
+                } elseif(!isset($pickups[$item['pickup_id']])) {
+                    $pickups[$item['pickup_id']]=$this->record('pickup',$item['pickup_id'],true);
                 }
             }
-            foreach($reserved as $pid=>$q) $this->checkBalance($q,$this->pickupBalance($this->record('pickup',$pid,true),$r['id']));
+            $this->resolveSaleEggs($newItems,$warehouse?'warehouse':'pickup',$this->carriedQuantities($pickups,$r['id']),$warehouseBalances);
+            $total=0; foreach($newItems as &$item) {
+                $item['total']=round($item['kg']*$item['unit_price']); $total+=$item['total'];
+                if(!is_finite($total) || $total>1000000000000) throw new ApiProblem('Total transaksi maksimal Rp1.000.000.000.000.');
+            } unset($item);
             if($total<$r['paid']) throw new ApiProblem('Total koreksi lebih kecil dari pembayaran yang sudah diterima. Pengembalian uang/refund belum didukung.');
             $updated['items']=$newItems; $updated['total']=$total; $updated['balance']=$total-$r['paid']; $updated['payment_status']=$r['paid']==$total?'paid':($r['paid']>0?'partial':'unpaid');
-            if($warehouse) $this->warehouseSaleMovements($updated,$r['items'],'correction','Koreksi penjualan oleh '.$this->actor['name'].': '.$reason,$this->now());
+            if($warehouse) $this->warehouseSaleMovements($updated,$r['items'],'correction','Koreksi penjualan oleh '.$this->actor['name'].': '.$reason,$editPayload!==null?$linkedDate:$this->now());
         }
-        if($entity==='sale' && array_filter($updated['items'],fn($item)=>$item['category']==='cracked' && $item['unit_price']==0)) $this->text($updated,'customer',190,true);
-        $this->save($entity,$updated); $this->audit('correction.apply',$reason,$r,$updated);
+        if($entity==='sale' && isset($changes['date']) && !empty($r['due_date'])) $this->invoiceDue($r,$updated['date']);
+        $editedAt=$this->persistRecordEdit($entity,$r,$updated,$reason,'correction.apply');
+        if($editedAt!==null) $this->notifyFarmActivity('record.edit',['entity'=>$entity,'date'=>$updated['date']],$editedAt);
     }
     public function command(string $action,array $p,string $requestId = '',bool $compact = false,?string $receiptRole = null): array {
         if($requestId !== '' && !preg_match('/^[A-Za-z0-9_-]{8,80}$/D',$requestId)) throw new ApiProblem('ID permintaan tidak valid.');
@@ -734,7 +806,7 @@ class FarmService {
             }
             // Replay keys remain bound to the exact original frozen payload, before alias normalization.
             if(in_array($action,['production.create','production.receive','pickup.create','pickup.return','sale.create',
-                'stock.reconcile','stock_check.review','correction.apply','correction.review'],true)) $this->consolidateWarehouseStock();
+                'stock.reconcile','stock_check.review','correction.apply','correction.review','record.edit'],true)) $this->consolidateWarehouseStock();
             $this->dispatch($action,EggTypes::normalizeCommand($action,$p));
             if($this->commandResult!==null) {
                 $this->commandResult['request_id']=$requestId;
@@ -867,21 +939,25 @@ class FarmService {
             case 'correction.request':
                 $entity=$this->enum($p,'entity',['production','pickup','sale']); $id=$this->text($p,'id',40,true); $record=$this->record($entity,$id,true); $this->owned($record); $reason=$this->reason($p);
                 if(!isset($p['changes']) || !is_array($p['changes'])) throw new ApiProblem('Perubahan harus diisi.');
-                $r=$this->insert('correction',['user_id'=>$this->actor['id'],'entity'=>$entity,'record_id'=>$id,'reason'=>$reason,'changes'=>$this->changes($entity,$p['changes']),'status'=>'pending','created_at'=>$this->now()]);
+                $r=$this->insert('correction',['user_id'=>$this->actor['id'],'entity'=>$entity,'record_id'=>$id,'reason'=>$reason,'changes'=>$this->changes($entity,$p['changes']),'expected_edited_at'=>$record['edited_at']??null,'status'=>'pending','created_at'=>$this->now()]);
                 $this->audit($action,'Mengajukan koreksi: '.$reason,null,$r); break;
             case 'correction.apply':
                 if(!isset($p['changes']) || !is_array($p['changes'])) throw new ApiProblem('Perubahan harus diisi.');
                 $this->applyCorrection($this->enum($p,'entity',['production','pickup','sale']),$this->text($p,'id',40,true),$this->reason($p),$p['changes']); break;
+            case 'record.edit': $this->editRecord($p); break;
             case 'correction.review':
                 $this->admin(); $r=$this->record('correction',$this->text($p,'id',40,true),true);
                 if($r['status']!=='pending') throw new ApiProblem('Koreksi sudah ditinjau.');
                 if(!is_bool($p['approved']??null)) throw new ApiProblem('Keputusan koreksi tidak valid.');
-                if($p['approved']) $this->applyCorrection($r['entity'],$r['record_id'],$r['reason'],$r['changes'],true);
+                if($p['approved']) {
+                    $this->guardEditVersion($this->record($r['entity'],$r['record_id'],true),$r);
+                    $this->applyCorrection($r['entity'],$r['record_id'],$r['reason'],$r['changes'],true);
+                }
                 $r['status']=$p['approved']?'approved':'rejected'; $r['reviewed_at']=$this->now(); $r['reviewed_by']=$this->actor['id']; $this->save('correction',$r); $this->audit($action,'Meninjau koreksi',null,$r); break;
             case 'record.lock':
                 $this->admin(); $entity=$this->enum($p,'entity',['production','pickup','sale']); $r=$this->record($entity,$this->text($p,'id',40,true),true);
                 if(!is_bool($p['locked']??null)) throw new ApiProblem('Status kunci tidak valid.');
-                $r['locked']=$p['locked']; $this->save($entity,$r); $this->audit($action,$r['locked']?'Mengunci data':'Membuka kunci data',null,$r); break;
+                $r['locked']=$p['locked']; $r['edit_locked']=$p['locked']; $this->save($entity,$r); $this->audit($action,$r['locked']?'Mengunci data':'Membuka kunci data',null,$r); break;
             default: throw new ApiProblem('Perintah tidak dikenal atau fitur masih Coming Soon.',404);
         }
     }

@@ -7,6 +7,7 @@ $route['auth/registration-status'] = 'api/registration_status';
 $route['auth/register'] = 'api/register';
 $route['auth/logout'] = 'api/logout';
 $route['bootstrap'] = 'api/bootstrap';
+$route['team/activity'] = 'api/team_activity';
 $route['sync/prices'] = 'api/sync_prices';
 $route['media/(:any)/(:any)'] = 'api/media/$1/$2';
 $route['commands'] = 'api/commands';

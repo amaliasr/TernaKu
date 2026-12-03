@@ -1,4 +1,4 @@
-import type { Category, FarmActivity, Price, Sale } from "./types";
+import type { Category, FarmActivity, Price, RecordEntity, Sale } from "./types";
 import { canonicalEggType, NEW_EGG_TYPES, warehouseEggType } from "./egg-types";
 
 export type NotificationEggItem = { category: Category; eggs: number; kg: number; trays: number; eggs_estimated?: boolean };
@@ -6,6 +6,7 @@ export type FarmNotificationEvent = {
   activity: FarmActivity;
   date?: string;
   items: readonly NotificationEggItem[];
+  entity?: RecordEntity | "stock_movement";
   sale?: Pick<Sale, "number" | "date" | "total" | "paid" | "balance" | "payment_method" | "payment_status" | "stock_source">;
 };
 type Notice = { title: string; message: string };
@@ -78,6 +79,14 @@ const paymentStatuses = { paid: "Lunas", partial: "Sebagian", unpaid: "Belum lun
 /** Only allowlisted event values enter the immutable notification text. */
 export function farmNotification(event: FarmNotificationEvent, actorName: string, recordedAt: string): Notice {
   const who = notificationActor(actorName), recorded = `Tercatat: ${notificationDateTime(recordedAt)}`;
+  if (event.activity === "record.edit") {
+    const kind = event.entity === "production" ? "panen" : event.entity === "sale" ? "penjualan" : "gudang";
+    return { title: `Catatan ${kind} diedit`, message: bounded([
+      `${who} memperbarui catatan ${kind}.`,
+      `Tanggal transaksi: ${notificationBusinessDate(event.date)}`,
+      `Diedit: ${notificationDateTime(recordedAt)}`,
+    ]) };
+  }
   if (event.activity === "sale.create" && event.sale) {
     const sale = event.sale;
     return { title: "Penjualan telur", message: bounded([
@@ -88,7 +97,7 @@ export function farmNotification(event: FarmNotificationEvent, actorName: string
       `Stok: ${sale.stock_source === "warehouse" ? "Gudang" : "Bawaan karyawan"}`,
     ]) };
   }
-  const definitions: Record<Exclude<FarmActivity, "sale.create">, [string, string, string]> = {
+  const definitions: Record<Exclude<FarmActivity, "sale.create" | "record.edit">, [string, string, string]> = {
     "production.create": ["Panen tercatat", "mencatat panen", "Menunggu diterima"],
     "production.stocked": ["Panen masuk gudang", "mencatat panen", "Sudah masuk"],
     "production.receive": ["Panen diterima di gudang", "menerima panen di gudang", "Sudah masuk"],
