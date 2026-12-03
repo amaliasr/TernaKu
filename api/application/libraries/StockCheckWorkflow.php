@@ -41,7 +41,7 @@ trait StockCheckWorkflow {
         return array_map(fn($r)=>json_decode($r,true,512,JSON_THROW_ON_ERROR),$rows);
     }
     private function stockCheckPhysicalCursor(): int {
-        return (int)$this->query("SELECT sequence FROM records WHERE kind IN ('production','pickup','sale','stock_movement') OR (kind='activity' AND IF(JSON_VALID(compact_data),JSON_UNQUOTE(JSON_EXTRACT(compact_data,'$.action')),'')='correction.apply') ORDER BY sequence DESC LIMIT 1")->fetchColumn();
+        return (int)$this->query("SELECT sequence FROM records WHERE kind IN ('production','pickup','sale','stock_movement') OR (kind='activity' AND IF(JSON_VALID(compact_data),JSON_UNQUOTE(JSON_EXTRACT(compact_data,'$.action')),'') IN ('correction.apply','record.edit')) ORDER BY sequence DESC LIMIT 1")->fetchColumn();
     }
     private function stockCheckDetails(string $date,?array $warehouse=null): array {
         $rows=$this->stockCheckDayProductions($date); $harvest=EggTypes::emptyInventory(); $productions=[];
@@ -94,7 +94,7 @@ trait StockCheckWorkflow {
             if(array_column($current['productions'],'id')!==$check['production_ids']) throw new ApiProblem('Ada catatan panen baru setelah pemeriksaan. Minta karyawan menghitung ulang.',409);
             if(!$this->stockCheckSame($current['harvest'],$check['harvest_actual'])) throw new ApiProblem('Koreksi catatan panen satu per satu dahulu hingga totalnya sama dengan hasil hitung karyawan.',409);
             $expected=$check['expected']['warehouse']; $ids=array_fill_keys($check['production_ids'],true);
-            $rows=$this->query("SELECT kind,compact_data FROM records WHERE sequence>? AND (kind IN ('production','pickup','sale','stock_movement') OR (kind='activity' AND IF(JSON_VALID(compact_data),JSON_UNQUOTE(JSON_EXTRACT(compact_data,'$.action')),'')='correction.apply')) ORDER BY sequence",[$check['movement_sequence']])->fetchAll(PDO::FETCH_ASSOC);
+            $rows=$this->query("SELECT kind,compact_data FROM records WHERE sequence>? AND (kind IN ('production','pickup','sale','stock_movement') OR (kind='activity' AND IF(JSON_VALID(compact_data),JSON_UNQUOTE(JSON_EXTRACT(compact_data,'$.action')),'') IN ('correction.apply','record.edit'))) ORDER BY sequence",[$check['movement_sequence']])->fetchAll(PDO::FETCH_ASSOC);
             foreach($rows as $row) {
                 $r=json_decode($row['compact_data'],true,512,JSON_THROW_ON_ERROR);
                 if($row['kind']==='stock_movement' && ($r['kind']??'')==='correction' && isset($ids[$r['reference_id']??''])) {
@@ -103,7 +103,8 @@ trait StockCheckWorkflow {
                     $expected[$r['category']]['trays']=max(0,$expected[$r['category']]['trays']);
                     continue;
                 }
-                if($row['kind']==='activity' && ($r['actor_role']??'')==='admin' && isset($ids[$r['before']['id']??'']) && ($r['after']['id']??'')===($r['before']['id']??'')) continue;
+                if($row['kind']==='activity' && ($r['action']??'')==='correction.apply' && ($r['actor_role']??'')==='admin'
+                    && isset($ids[$r['before']['id']??'']) && ($r['after']['id']??'')===($r['before']['id']??'')) continue;
                 throw new ApiProblem('Ada pergerakan stok atau perubahan lain setelah pemeriksaan. Minta hitungan terbaru agar transaksi baru tetap aman.',409);
             }
             if(!$this->stockCheckSame($expected,$current['warehouse'])) throw new ApiProblem('Stok sudah berubah di luar koreksi panen yang diperiksa. Minta hitungan terbaru.',409);

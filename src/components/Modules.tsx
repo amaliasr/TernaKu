@@ -42,10 +42,12 @@ import {
 import { printPurchase } from "@/lib/export";
 import type {
   Category,
+  EditableRecord,
   FeedPurchase,
   Pickup,
   RecordEntity,
   Sale,
+  StockMovement,
   User,
 } from "@/lib/types";
 import EntryModal from "./EntryModal";
@@ -77,6 +79,7 @@ import {
   SaleDetail,
   type SelectedRecord,
 } from "./RecordDialogs";
+import { canEditMovement, EditedBadge, isRecordEditLocked, RecordEditHistory } from "./RecordEdits";
 
 const number = (value: number) => formatNumber(value, 3);
 
@@ -272,7 +275,7 @@ function RecordButtons({
   busy,
 }: {
   entity: RecordEntity;
-  record: { id: string; locked: boolean; user_id: string };
+  record: EditableRecord & { id: string; locked: boolean; user_id: string };
   onEdit: () => void;
   run: (
     action: string,
@@ -282,16 +285,14 @@ function RecordButtons({
   busy: boolean;
 }) {
   const { user } = useFarm();
+  const locked = isRecordEditLocked(entity, record);
+  const editLabel = user?.role === "admin" || !locked ? "Edit catatan" : "Ajukan perbaikan";
   return (
     <div className="table-actions">
       <button
         className="icon-btn"
-        title={
-          user?.role === "admin" || (entity === "production" && !record.locked)
-            ? "Koreksi data"
-            : "Ajukan koreksi"
-        }
-        aria-label="Koreksi data"
+        title={editLabel}
+        aria-label={editLabel}
         onClick={onEdit}
       >
         <Pencil size={15} />
@@ -300,17 +301,17 @@ function RecordButtons({
         <button
           className="icon-btn"
           disabled={busy}
-          title={record.locked ? "Buka kunci data" : "Kunci data"}
-          aria-label={record.locked ? "Buka kunci data" : "Kunci data"}
+          title={locked ? "Buka kunci data" : "Kunci data"}
+          aria-label={locked ? "Buka kunci data" : "Kunci data"}
           onClick={() =>
             void run(
               "record.lock",
-              { entity, id: record.id, locked: !record.locked },
-              record.locked ? "Kunci data dibuka." : "Data berhasil dikunci.",
+              { entity, id: record.id, locked: !locked },
+              locked ? "Kunci data dibuka." : "Data berhasil dikunci.",
             )
           }
         >
-          {record.locked ? (
+          {locked ? (
             <LockKeyhole size={15} />
           ) : (
             <LockKeyholeOpen size={15} />
@@ -417,13 +418,14 @@ function ProductionPage({ open }: { open: OpenForm }) {
                       >
                         <RecordDate date={p.date} />
                       </button>
-                      {p.locked && (
+                      {isRecordEditLocked("production", p) && (
                         <LockKeyhole
                           size={11}
                           className="ms-1 text-muted"
                           aria-label="Dikunci"
                         />
                       )}
+                      <EditedBadge record={p} />
                     </td>
                     <td>
                       <Person name={userName(p.user_id)} />
@@ -504,6 +506,7 @@ function ProductionPage({ open }: { open: OpenForm }) {
               </div>
             </div>
             {opened.notes && <p className="text-muted mt-3">{opened.notes}</p>}
+            <RecordEditHistory record={opened} />
             <p className="mt-3"><strong>Status gudang:</strong> {isProductionStocked(opened) ? "Panen sudah menambah stok gudang." : "Belum menambah stok. Terima panen melalui menu Gudang."}</p>
             {(opened.photo || opened.photo_ref) && (
               <ImagePreview
@@ -693,6 +696,7 @@ function SalesPage({ open }: { open: OpenForm }) {
                           run={action.run}
                           busy={action.busy}
                         />
+                        <EditedBadge record={s} />
                       </div>
                     </td>
                   </tr>
@@ -777,6 +781,7 @@ function StockPage({ open }: { open: OpenForm }) {
           eggs: m.eggs,
           trays: m.kind === "reconcile" && m.physical?.trays == null ? null : m.trays,
           incoming: (m.kg || m.eggs || m.trays) >= 0,
+          record: m as StockMovement | undefined,
         }))
       : [
           ...state.productions.filter(isProductionStocked).map((p) => ({
@@ -789,6 +794,7 @@ function StockPage({ open }: { open: OpenForm }) {
             eggs: p.eggs,
             trays: p.trays,
             incoming: true,
+            record: undefined,
           })),
           ...state.pickups.map((p) => ({
             key: `t-${p.id}`,
@@ -800,6 +806,7 @@ function StockPage({ open }: { open: OpenForm }) {
             eggs: -p.eggs,
             trays: -p.trays,
             incoming: false,
+            record: undefined,
           })),
           ...state.pickups
             .filter((p) => p.returned_kg > 0)
@@ -813,6 +820,7 @@ function StockPage({ open }: { open: OpenForm }) {
               eggs: p.returned_eggs,
               trays: p.returned_trays,
               incoming: true,
+              record: undefined,
             })),
         ]
   )
@@ -904,6 +912,7 @@ function StockPage({ open }: { open: OpenForm }) {
                           <small className="cell-sub">
                             {dateLabel(p.date)}
                           </small>
+                          <EditedBadge record={p} />
                         </td>
                         <td>
                           <CategoryPill warehouse category={p.category} />
@@ -988,6 +997,7 @@ function StockPage({ open }: { open: OpenForm }) {
                     <th className="text-end">Butir</th>
                     <th className="text-end">Berat</th>
                     <th className="text-end">Krat</th>
+                  <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1005,6 +1015,7 @@ function StockPage({ open }: { open: OpenForm }) {
                           )}
                           {m.label}
                         </span>
+                        {m.record && <EditedBadge record={m.record} />}
                       </td>
                       <td>{userName(m.user)}</td>
                       <td>
@@ -1019,6 +1030,14 @@ function StockPage({ open }: { open: OpenForm }) {
                         {formatNumber(m.kg, 3)} kg
                       </td>
                       <td className="text-end">{m.trays == null ? "—" : `${m.trays > 0 ? "+" : ""}${number(m.trays)}`}</td>
+                      <td>
+                        {m.record && canEditMovement(m.record) && (user?.role === "admin" || user?.id === m.user) && (
+                          <button type="button" className="icon-btn" title="Edit catatan gudang" aria-label="Edit catatan gudang"
+                            onClick={() => m.record && setSelected({ entity: "stock_movement", record: m.record })}>
+                            <Pencil size={15} />
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1827,6 +1846,7 @@ const actionLabels: Record<string, string> = {
   "feed.use": "Pemakaian pakan",
   "barn.create": "Kandang ayam ditambahkan",
   "correction.apply": "Data dikoreksi",
+  "record.edit": "Catatan diedit",
   "correction.request": "Koreksi diajukan",
   "correction.review": "Koreksi ditinjau",
   "record.lock": "Status kunci berubah",

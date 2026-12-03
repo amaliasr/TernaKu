@@ -6,10 +6,13 @@ import { useFarm } from "@/lib/store";
 import { saleSourceLabel } from "@/lib/sale-availability";
 import {
   dateLabel,
+  businessDate,
   isFreeSaleItem,
   money,
   number as formatNumber,
   pickupBalance,
+  replaceBusinessDate,
+  today,
 } from "@/lib/domain";
 import PasswordInput from "./PasswordInput";
 import { validateNewPassword } from "@/lib/account-policy";
@@ -20,7 +23,8 @@ import PhotoUpload from "./PhotoUpload";
 import { normalizeUsername } from "@/lib/usernames";
 import UsernameInput, { optionalUsernameHint, usernameHint } from "./UsernameInput";
 import { InvoiceDialog, InvoiceHistory } from "./InvoiceLedger";
-import type { Pickup, Production, RecordEntity, Sale, User } from "@/lib/types";
+import type { CommandPayload, Pickup, Production, Sale, StockMovement, User } from "@/lib/types";
+import { EditedBadge, isRecordEditLocked, RecordEditHistory } from "./RecordEdits";
 import {
   dataFrom,
   Dialog,
@@ -33,10 +37,11 @@ import {
 
 const number = (value: number) => formatNumber(value, 3);
 
-export type SelectedRecord = {
-  entity: RecordEntity;
-  record: Production | Pickup | Sale;
-};
+export type SelectedRecord =
+  | { entity: "production"; record: Production }
+  | { entity: "pickup"; record: Pickup }
+  | { entity: "sale"; record: Sale }
+  | { entity: "stock_movement"; record: StockMovement };
 function Cancel({
   onClose,
   disabled = false,
@@ -62,15 +67,16 @@ export function CorrectionDialog({
   selected: SelectedRecord;
   onClose: () => void;
 }) {
-  const { command, user } = useFarm();
+  const { command, user, state } = useFarm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [requestInstead, setRequestInstead] = useState(false);
   const { entity, record } = selected;
   const [saleItems, setSaleItems] = useState(() =>
     entity === "sale"
       ? (record as Sale).items.map((item) => ({
           ...item,
-          eggs: String(item.eggs),
+          eggs: item.eggs_estimated ? "" : String(item.eggs),
           kg: String(item.kg),
           trays: String(item.trays),
         }))
@@ -89,13 +95,21 @@ export function CorrectionDialog({
     setSaleItems((items) =>
       items.map((item) => (item.id === id ? { ...item, [key]: value } : item)),
     );
-  const direct =
-    user?.role === "admin" ||
-    (entity === "production" && !record.locked && record.user_id === user?.id);
+  const direct = user?.role === "admin" ||
+    (record.user_id === user?.id && !requestInstead && !isRecordEditLocked(entity, record));
   const canCancelProduction = entity === "production" && user?.role === "admin";
+  const movement = entity === "stock_movement" ? record : null;
+  const physical = movement?.kind === "reconcile" && (!movement.method || movement.method === "count") ? movement.physical : null;
+  const subtract = movement?.kind === "reconcile" && movement.method === "subtract";
+  const quantities = entity === "production" || entity === "pickup" ? record :
+    movement && movement.kind !== "production" ? physical ?? movement : null;
+  const showTrays = movement?.kind !== "reconcile" || movement.expected?.trays != null;
+  const mustHaveEggs = !canCancelProduction && (!movement || movement.kind === "return");
+  const originalDate = businessDate(record.date);
+  const entityName = entity === "production" ? "panen" : entity === "sale" ? "penjualan" : entity === "pickup" ? "pengambilan" : "catatan gudang";
   return (
     <Dialog
-      title={direct ? "Koreksi pencatatan" : "Ajukan koreksi"}
+      title={direct ? `Edit ${entityName}` : `Ajukan perbaikan ${entityName}`}
       subtitle="Setiap perubahan disimpan dalam jejak aktivitas."
       onClose={() => {
         if (busy) return false;
@@ -107,34 +121,58 @@ export function CorrectionDialog({
         onSubmit={async (e) => {
           e.preventDefault();
           const data = dataFrom(e.currentTarget);
-          const changes: Record<string, unknown> = { notes: data.notes };
-          if (entity === "production" || entity === "pickup") {
-            changes.eggs = Number(data.eggs);
-            changes.kg = Number(data.kg);
-            changes.trays = Number(data.trays);
+          const changes: CommandPayload = {};
+          if (typeof data.date === "string" && data.date !== originalDate)
+            changes.date = replaceBusinessDate(record.date, data.date);
+          if (data.notes !== (record.notes ?? "")) changes.notes = data.notes;
+          if (quantities) {
+            for (const field of ["eggs", "kg", "trays"] as const) {
+              if (field === "trays" && !showTrays) continue;
+              const value = Number(data[field]) * (subtract ? -1 : 1);
+              if (value === quantities[field]) continue;
+              changes[field] = physical && movement?.expected
+                ? Math.round((value - (movement.expected[field] ?? 0)) * 1000) / 1000
+                : value;
+            }
           }
+          if (entity === "production" && data.barn_id !== record.barn_id && data.barn_id)
+            changes.barn_id = data.barn_id;
           if (entity === "sale") {
-            changes.customer = data.customer;
-            changes.items = saleItems.map((item) => ({
-              id: item.id,
-              eggs: Number(item.eggs),
-              kg: Number(item.kg),
-              trays: Number(item.trays),
-            }));
+            if (data.customer !== (record.customer ?? "")) changes.customer = data.customer;
+            if (data.phone !== (record.phone ?? "")) changes.phone = data.phone;
+            if (saleItems.some((item, i) => Number(item.kg) !== record.items[i].kg ||
+              Number(item.trays) !== record.items[i].trays ||
+              (item.eggs === "" ? !record.items[i].eggs_estimated : Number(item.eggs) !== record.items[i].eggs))) {
+              changes.items = saleItems.map(item => ({
+                id: item.id,
+                eggs: item.eggs === "" ? null : Number(item.eggs),
+                kg: Number(item.kg),
+                trays: Number(item.trays),
+              }));
+            }
           }
-          if (entity === "pickup") changes.area = data.area;
+          if (entity === "pickup" && data.area !== (record.area ?? "")) changes.area = data.area;
+          if (!Object.keys(changes).length) {
+            setError("Belum ada data yang diubah.");
+            return;
+          }
           setBusy(true);
           setError("");
           try {
-            await command(direct ? "correction.apply" : "correction.request", {
+            await command(direct ? "record.edit" : "correction.request", {
               entity,
               id: record.id,
               reason: data.reason,
               changes,
+              ...(direct && { expected_edited_at: record.edited_at ?? null }),
             });
             onClose();
           } catch (error) {
-            setError(errorMessage(error));
+            const message = errorMessage(error);
+            if (entity !== "stock_movement" && user?.role === "employee" && direct && /dikunci|diajukan/i.test(message)) {
+              setRequestInstead(true);
+            }
+            setError(message);
           } finally {
             setBusy(false);
           }
@@ -146,6 +184,7 @@ export function CorrectionDialog({
               {error}
             </div>
           )}
+          <EditableRecordStatus record={record} />
           <div className="info-note mb-3">
             <Info size={17} />
             <span>
@@ -158,16 +197,32 @@ export function CorrectionDialog({
                 " Jumlah yang diperbarui harus tetap mencakup telur yang sudah terjual dan dikembalikan."}
             </span>
           </div>
-          {(entity === "production" || entity === "pickup") && (
+          <Field className="d-block mb-3" label="Tanggal (WIB)">
+            <input type="date" className="form-control" name="date" defaultValue={originalDate} max={today()} required />
+          </Field>
+          {entity === "production" && record.harvest_id && (
+            <p className="small text-muted">Tanggal dan kandang berlaku untuk semua jenis telur dalam satu catatan panen ini.</p>
+          )}
+          {entity === "production" && (
+            <Field className="d-block mb-3" label="Kandang">
+              <select name="barn_id" className="form-select" defaultValue={record.barn_id ?? ""}>
+                {!state.barns.some(barn => barn.id === record.barn_id) && <option value={record.barn_id ?? ""}>Kandang belum tercatat</option>}
+                {state.barns.map(barn => <option key={barn.id} value={barn.id}>{barn.name}</option>)}
+              </select>
+            </Field>
+          )}
+          {quantities && (
+            <>
+            {physical && <p className="small text-muted">Masukkan jumlah hasil hitung fisik.</p>}
             <div className="row g-3">
               <Field className="col-4" label="Butir">
                 <input
                   name="eggs"
                   className="form-control"
                   type="number"
-                  min={canCancelProduction ? "0" : "1"}
+                  min={mustHaveEggs ? "1" : "0"}
                   step="1"
-                  defaultValue={(record as Production).eggs}
+                  defaultValue={Math.abs(quantities.eggs)}
                   required
                 />
               </Field>
@@ -176,36 +231,40 @@ export function CorrectionDialog({
                   name="kg"
                   className="form-control"
                   type="number"
-                  min={canCancelProduction ? "0" : "0.001"}
+                  min={mustHaveEggs ? "0.001" : "0"}
                   step="0.001"
-                  defaultValue={(record as Production).kg}
+                  defaultValue={Math.abs(quantities.kg)}
                   required
                 />
               </Field>
-              <Field className="col-4" label="Krat">
+              {showTrays && <Field className="col-4" label="Krat">
                 <input
                   name="trays"
                   className="form-control"
                   type="number"
                   min="0"
                   step="1"
-                  defaultValue={(record as Production).trays}
+                  defaultValue={Math.abs(quantities.trays ?? 0)}
                   required
                 />
-              </Field>
+              </Field>}
             </div>
+            </>
           )}
           {canCancelProduction && <p className="small text-muted mt-2">Untuk membatalkan catatan panen yang keliru, isi butir, berat, dan krat dengan 0. Catatan dan alasan perubahan tetap disimpan.</p>}
           {entity === "sale" && (
             <>
-              <Field className="d-block" label="Pelanggan">
+              <Field className="d-block mb-3" label="Nama pelanggan">
                 <input
                   name="customer"
                   className="form-control"
-                  defaultValue={(record as Sale).customer}
-                  maxLength={150}
-                  required={(record as Sale).items.some(isFreeSaleItem)}
+                  defaultValue={record.customer}
+                  maxLength={190}
+                  required={Boolean(record.customer)}
                 />
+              </Field>
+              <Field className="d-block mb-3" label="Nomor HP pelanggan (opsional)">
+                <input type="tel" name="phone" className="form-control" defaultValue={record.phone} maxLength={40} />
               </Field>
               <div className="form-section">
                 <h3>Rincian penjualan yang dikoreksi</h3>
@@ -222,13 +281,13 @@ export function CorrectionDialog({
                       </small>
                     </div>
                     <div className="row g-3">
-                      <Field className="col-4" label={item.eggs_estimated ? "Butir (estimasi awal)" : "Butir"}>
+                      <Field className="col-4" label="Butir (opsional)">
                         <input
                           className="form-control"
                           type="number"
                           min="1"
                           step="1"
-                          required
+                          placeholder="Otomatis"
                           value={item.eggs}
                           onChange={(e) =>
                             updateItem(item.id, "eggs", e.target.value)
@@ -299,9 +358,8 @@ export function CorrectionDialog({
               <input
                 name="area"
                 className="form-control"
-                defaultValue={(record as Pickup).area}
+                defaultValue={record.area}
                 maxLength={150}
-                required
               />
             </Field>
           )}
@@ -329,12 +387,15 @@ export function CorrectionDialog({
         <div className="modal-footer-custom">
           <Cancel onClose={onClose} disabled={busy} />
           <LoadingButton busy={busy} disabled={belowPaid}>
-            {direct ? "Simpan koreksi" : "Kirim pengajuan"}
+            {direct ? "Simpan perubahan" : "Kirim pengajuan"}
           </LoadingButton>
         </div>
       </form>
     </Dialog>
   );
+}
+function EditableRecordStatus({ record }: { record: SelectedRecord["record"] }) {
+  return record.edited_at ? <div className="mb-3"><EditedBadge record={record} /><RecordEditHistory record={record} /></div> : null;
 }
 export function ReturnDialog({
   pickup,
@@ -580,6 +641,7 @@ export function SaleDetail({
       wide
     >
       <div className="modal-body-custom">
+        <EditableRecordStatus record={sale} />
         {saved && (
           <div className="alert alert-success" role="status">
             Penjualan sudah tersimpan. Anda bisa mengunduh nota di bawah.

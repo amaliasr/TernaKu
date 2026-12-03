@@ -2,6 +2,7 @@ import type {
   Category,
   CommandPayload,
   Correction,
+  EditableRecord,
   Pickup,
   PickupBalance,
   Price,
@@ -14,6 +15,7 @@ import type {
   SaleItem,
   State,
   StockCountQuantity,
+  StockMovement,
   User,
 } from "./types";
 import { dueDate, paymentEntry } from "./invoice-ledger";
@@ -45,6 +47,16 @@ export function businessDate(value: string): string {
   if (!value) return "";
   const date = new Date(normalizeDateTime(value));
   return Number.isFinite(date.getTime()) ? today(date) : "";
+}
+export function replaceBusinessDate(original: string, day: string): string {
+  if (original.length <= 10) return day;
+  const date = new Date(normalizeDateTime(original));
+  if (!Number.isFinite(date.getTime())) return day;
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit",
+    second: "2-digit", hourCycle: "h23",
+  }).format(date);
+  return `${day}T${time}+07:00`;
 }
 export function dateLabel(value: string, withTime = false): string {
   if (!value) return "—";
@@ -610,7 +622,7 @@ function completeBalance(eggs: number, kg: number): void {
   );
 }
 /** Call before replacing the sale, while eggStock still reflects the previous quantities. */
-function postWarehouseSale(state: State, sale: Sale, previous: Sale | undefined, now: Date, notes: string) {
+function postWarehouseSale(state: State, sale: Sale, previous: Sale | undefined, now: Date, notes: string, correctedDate?: string) {
   state.stock_movements ??= [];
   const stamp = now.toISOString();
   for (const category of WAREHOUSE_EGG_TYPES) {
@@ -628,7 +640,7 @@ function postWarehouseSale(state: State, sale: Sale, previous: Sale | undefined,
     state.stock_movements.push({
       id: `movement-${sale.id}-${category}-${state.stock_movements.length}`,
       reference_id: sale.id, category, eggs, kg, trays,
-      user_id: sale.user_id, date: previous ? stamp : sale.date, created_at: stamp,
+      user_id: sale.user_id, date: previous ? correctedDate ?? stamp : sale.date, created_at: stamp,
       kind: previous ? "correction" : "sale",
       notes,
     });
@@ -692,20 +704,66 @@ function checkPickup(state: State, pickup: Pickup): void {
   );
   completeBalance(balance.eggs, balance.kg);
 }
+function editLocked(entity: unknown, row: EditableRecord & { locked?: boolean }) {
+  return row.edit_locked ?? (entity !== "sale" && row.locked === true);
+}
+
+function markDemoEdited<T extends EditableRecord>(before: T, row: T, reason: string, user: User, now: Date) {
+  const old: CommandPayload = {};
+  const updated: CommandPayload = {};
+  const prior = before as CommandPayload;
+  for (const [key, value] of Object.entries(row)) {
+    if (JSON.stringify(prior[key]) === JSON.stringify(value)) continue;
+    old[key] = prior[key] ?? null;
+    updated[key] = value ?? null;
+  }
+  if (!Object.keys(updated).length) return;
+  row.edited_at = now.toISOString();
+  row.edited_by = user.id;
+  (row.edit_history ??= []).push({
+    edited_at: row.edited_at, edited_by: user.id, editor_name: user.name,
+    reason, before: old, after: updated,
+  });
+}
+
+function checkEditVersion(row: EditableRecord, payload: CommandPayload) {
+  if (Object.hasOwn(payload, "expected_edited_at") && payload.expected_edited_at !== (row.edited_at ?? null)) {
+    throw new ApiError("Data sudah berubah. Buka kembali sebelum menyimpan edit.", 409);
+  }
+}
+
+function editStockRecordDate(state: State, entity: string, before: { id: string; date: string }, date: string, reason: string, user: User, now: Date) {
+  if (before.date === date) return;
+  for (const movement of state.stock_movements ?? []) {
+    if (movement.reference_id !== before.id) continue;
+    if (entity === "pickup" && movement.kind === "return")
+      assert(businessDate(movement.date) >= businessDate(date), "Tanggal pengambilan tidak boleh setelah pengembalian telur.");
+    if (entity === "production" && movement.kind === "production" && (movement.date !== before.date || movement.receipt_date_edited))
+      assert(businessDate(movement.date) >= businessDate(date), "Tanggal panen tidak boleh setelah tanggal telur masuk gudang.");
+    if ((movement.kind === entity || movement.kind === "correction") && movement.date === before.date && !movement.receipt_date_edited) {
+      const original = { ...movement };
+      movement.date = date;
+      markDemoEdited(original, movement, reason, user, now);
+    }
+  }
+}
+
 function correct(
   state: State,
   user: User,
   payload: CommandPayload,
   now: Date,
-): { before: unknown; after: unknown } {
+  directEdit = false,
+) {
   const row = record(state, payload.entity, payload.id);
   own(user, row);
   const reason = requiredText(payload.reason, "Alasan koreksi");
   assert(reason.length >= 5, "Alasan koreksi minimal 5 karakter.");
   assert(
-    user.role === "admin" || (payload.entity === "production" && !row.locked),
+    user.role === "admin" || (directEdit ? !editLocked(payload.entity, row) : payload.entity === "production" && !row.locked),
     "Data ini harus diajukan kepada admin untuk dikoreksi.",
   );
+  if (directEdit) checkEditVersion(row, payload);
   assert(
     payload.changes &&
       typeof payload.changes === "object" &&
@@ -715,18 +773,25 @@ function correct(
   const changes = payload.changes as CommandPayload;
   const allowed =
     payload.entity === "production"
-      ? ["eggs", "kg", "trays", "notes"]
+      ? ["date", "eggs", "kg", "trays", "notes", "barn_id"]
       : payload.entity === "sale"
-        ? ["notes", "customer", "items"]
-        : ["eggs", "kg", "trays", "notes", "area"];
+        ? ["date", "notes", "customer", "phone", "items"]
+        : ["date", "eggs", "kg", "trays", "notes", "area"];
   assert(
     Object.keys(changes).length > 0 &&
       Object.keys(changes).every((k) => allowed.includes(k)),
     "Koreksi hanya boleh mengubah kolom yang diizinkan. Harga dan pembayaran tidak dapat diubah.",
   );
   const before = structuredClone(row);
+  if (Object.hasOwn(changes, "date")) row.date = dateValue(changes.date, now);
+  if (payload.entity === "sale" && row.date !== before.date) dueDate((row as Sale).due_date, businessDate(row.date));
+  if (typeof payload.entity === "string") editStockRecordDate(state, payload.entity, before, row.date, reason, user, now);
   for (const [key, value] of Object.entries(changes)) {
-    if (["eggs", "kg", "trays"].includes(key))
+    if (key === "date") continue;
+    if (key === "barn_id") {
+      const barn = find(state.barns, value, "Kandang");
+      (row as Production).barn_id = barn.id;
+    } else if (["eggs", "kg", "trays"].includes(key))
       (row as unknown as CommandPayload)[key] = numeric(
         value,
         key === "eggs"
@@ -745,6 +810,7 @@ function correct(
         "Koreksi harus mencakup semua item lama tanpa menambah atau menghapus item.",
       );
       const seen = new Set<string>();
+      const estimateIds = new Set<string>();
       const updated = items.map((item) => {
         assert(
           Object.keys(item).every((field) =>
@@ -757,11 +823,31 @@ function correct(
         seen.add(itemId);
         const old = sale.items.find((original) => original.id === itemId);
         assert(old, "Item koreksi tidak ditemukan pada transaksi ini.");
-        const q = quantities(item);
+        const count = saleEggCount(item.eggs);
+        if (count === undefined) estimateIds.add(itemId);
+        const q = quantities({ ...item, eggs: count ?? old.eggs });
         const updatedItem = { ...old, ...q, total: Math.round(q.kg * old.unit_price) };
-        if (q.eggs !== old.eggs) delete updatedItem.eggs_estimated;
+        if (count !== undefined && count !== old.eggs) delete updatedItem.eggs_estimated;
         return updatedItem;
       });
+      if (estimateIds.size) {
+        const warehouse = sale.stock_source === "warehouse";
+        const stockKey = (item: SaleItem) => warehouse ? warehouseEggType(item.category) : item.pickup_id;
+        for (const key of new Set(updated.map(stockKey))) {
+          const group = updated.filter(item => stockKey(item) === key);
+          if (!group.some(item => estimateIds.has(item.id))) continue;
+          const balance = warehouse ? eggStock(state, warehouseEggType(group[0].category)) : pickupBalance(state, key);
+          const original = sale.items.filter(item => stockKey(item) === key);
+          const counts = resolveSaleEggs(group.map(item => ({ eggs: estimateIds.has(item.id) ? undefined : item.eggs, kg: item.kg })), {
+            eggs: balance.eggs + original.reduce((sum, item) => sum + item.eggs, 0),
+            kg: round(balance.kg + original.reduce((sum, item) => sum + item.kg, 0)),
+          });
+          group.forEach((item, index) => {
+            item.eggs = counts[index];
+            if (estimateIds.has(item.id)) item.eggs_estimated = true;
+          });
+        }
+      }
       const total = totalAmount(
         updated.reduce((sum, item) => sum + item.total, 0),
       );
@@ -770,7 +856,7 @@ function correct(
         "Total koreksi lebih kecil dari pembayaran yang sudah diterima. Pengembalian dana belum tersedia; rekonsiliasi pembayaran diperlukan sebelum koreksi ini.",
       );
       if (sale.stock_source === "warehouse")
-        postWarehouseSale(state, { ...sale, items: updated }, sale, now, `Koreksi penjualan oleh ${user.name}: ${reason}`);
+        postWarehouseSale(state, { ...sale, items: updated }, sale, now, `Koreksi penjualan oleh ${user.name}: ${reason}`, directEdit ? sale.date : undefined);
       sale.items = sale.items.map((old) =>
         updated.find((item) => item.id === old.id)!,
       );
@@ -798,8 +884,22 @@ function correct(
     const production = row as Production;
     assert((production.eggs > 0 && production.kg > 0) || (user.role === "admin" && production.eggs === 0 && production.kg === 0 && production.trays === 0),
       "Untuk membatalkan panen yang keliru, isi butir, berat, dan krat dengan 0.");
+    if (production.harvest_id && (Object.hasOwn(changes, "date") || Object.hasOwn(changes, "barn_id"))) {
+      for (const sibling of state.productions) {
+        if (sibling.id === production.id || sibling.user_id !== production.user_id || sibling.harvest_id !== production.harvest_id) continue;
+        assert(user.role === "admin" || !editLocked("production", sibling), "Catatan panen ini dikunci atasan. Ajukan perbaikan.");
+        const siblingBefore = { ...sibling };
+        if (Object.hasOwn(changes, "date")) {
+          editStockRecordDate(state, "production", siblingBefore, production.date, reason, user, now);
+          sibling.date = production.date;
+        }
+        if (Object.hasOwn(changes, "barn_id")) sibling.barn_id = production.barn_id;
+        markDemoEdited(siblingBefore, sibling, reason, user, now);
+      }
+    }
   }
   checkStock(state);
+  markDemoEdited(before, row, reason, user, now);
   return {
     before,
     after: {
@@ -808,6 +908,81 @@ function correct(
       corrected_at: now.toISOString(),
     },
   };
+}
+
+function editDemoWarehouse(state: State, user: User, payload: CommandPayload, now: Date) {
+  const row = find(state.stock_movements ?? [], payload.id, "Pergerakan gudang");
+  own(user, row);
+  checkEditVersion(row, payload);
+  const reason = boundedName(payload.reason, "Alasan edit", 2000);
+  assert(reason.length >= 5, "Alasan edit minimal 5 karakter.");
+  assert(row.kind === "production" || row.kind === "return" || row.kind === "reconcile",
+    "Buka transaksi asal untuk mengedit pergerakan ini.");
+  const allowed = row.kind === "production" ? ["date", "notes"] : ["date", "notes", "eggs", "kg", "trays"];
+  const changes = payload.changes as CommandPayload;
+  assert(changes && typeof changes === "object" && Object.keys(changes).length &&
+    Object.keys(changes).every(field => allowed.includes(field)), "Isian edit gudang tidak didukung.");
+  const before = structuredClone(row);
+  const previousTrays = eggStock(state, warehouseEggType(row.category)).trays;
+  if (Object.hasOwn(changes, "date")) row.date = dateValue(changes.date, now);
+  if (Object.hasOwn(changes, "notes")) row.notes = text(changes.notes).slice(0, 2000);
+  if (row.kind === "production") {
+    const production = find(state.productions, row.reference_id, "Panen");
+    assert(user.role === "admin" || !editLocked("production", production), "Catatan panen dikunci atasan.");
+    if (before.date !== row.date) {
+      assert(businessDate(row.date) >= businessDate(production.date), "Tanggal masuk gudang tidak boleh sebelum tanggal panen.");
+      const original = structuredClone(production);
+      production.stocked_at = row.date;
+      markDemoEdited(original, production, reason, user, now);
+      row.receipt_date_edited = true;
+      for (const move of state.stock_movements ?? []) {
+        if (move.kind !== "correction" || move.reference_id !== row.reference_id || move.date !== before.date) continue;
+        const originalMove = { ...move };
+        move.date = row.date;
+        markDemoEdited(originalMove, move, reason, user, now);
+      }
+    }
+  } else if (row.kind === "return") {
+    const pickup = find(state.pickups, row.reference_id, "Pengambilan");
+    assert(user.role === "admin" || !editLocked("pickup", pickup), "Catatan pengambilan dikunci atasan.");
+    if (before.date !== row.date)
+      assert(businessDate(row.date) >= businessDate(pickup.date), "Tanggal pengembalian tidak boleh sebelum tanggal pengambilan.");
+    Object.assign(row, quantities({ ...row, ...changes }));
+    pickup.returned_eggs += row.eggs - before.eggs;
+    pickup.returned_kg = round(pickup.returned_kg + row.kg - before.kg);
+    pickup.returned_trays += row.trays - before.trays;
+    assert(Math.min(pickup.returned_eggs, pickup.returned_kg, pickup.returned_trays) >= 0, "Jumlah pengembalian berubah.");
+    checkPickup(state, pickup);
+  } else {
+    admin(user);
+    const expected = row.expected;
+    for (const field of ["eggs", "kg", "trays"] as const) {
+      if (!Object.hasOwn(changes, field)) continue;
+      assert(expected && expected[field] != null && row.physical, "Catatan ini tidak memiliki hitungan awal.");
+      const direction = Number(changes[field]) < 0 ? -1 : 1;
+      assert(changes[field] != null && changes[field] !== "" && typeof changes[field] !== "boolean", "Jumlah penyesuaian wajib diisi.");
+      row[field] = direction * numeric(Math.abs(Number(changes[field])), "Jumlah penyesuaian", false, field !== "kg");
+      row.physical[field] = round(expected[field] + row[field]);
+      assert(row.physical[field] >= 0, "Stok hasil hitung tidak boleh kurang dari nol.");
+    }
+    const differences = [row.eggs, row.kg, row.trays];
+    if (row.method === "add" || row.method === "subtract") {
+      assert(differences.some(value => value !== 0) && differences.every(value => row.method === "add" ? value >= 0 : value <= 0),
+        "Jumlah tidak sesuai dengan jenis penyesuaian.");
+    }
+    if (row.physical) completeBalance(row.physical.eggs, row.physical.kg);
+  }
+  if (row.trays !== before.trays) {
+    const category = warehouseEggType(row.category);
+    const lastBalance = [...(state.stock_movements ?? [])].reverse().find(move => warehouseEggType(move.category) === category &&
+      move.merged_trays_after !== undefined);
+    const nextTrays = previousTrays + row.trays - before.trays;
+    assert(nextTrays >= 0, "Edit membuat jumlah krat di gudang menjadi negatif.");
+    if (lastBalance) lastBalance.merged_trays_after = nextTrays;
+  }
+  checkStock(state);
+  markDemoEdited(before, row, reason, user, now);
+  return { before, after: row };
 }
 
 /** Pure transactional command engine used exclusively in the clearly marked demo. CI3 repeats validation on the server. */
@@ -1467,6 +1642,7 @@ export function executeCommand(
       const row = record(state, payload.entity, payload.id);
       assert(typeof payload.locked === "boolean", "Status kunci tidak valid.");
       row.locked = payload.locked;
+      row.edit_locked = payload.locked;
       break;
     }
     case "correction.request": {
@@ -1494,16 +1670,23 @@ export function executeCommand(
       state.corrections.push(correction);
       break;
     }
-    case "correction.apply":
-      detail = correct(state, user, payload, now);
+    case "record.edit":
+    case "correction.apply": {
+      const result = payload.entity === "stock_movement" && action === "record.edit"
+        ? editDemoWarehouse(state, user, payload, now) : correct(state, user, payload, now, action === "record.edit");
+      detail = result;
+      if (result.before.edited_at !== result.after.edited_at) {
+        farmEvent = { activity: "record.edit", date: result.after.date, items: [], entity: payload.entity as RecordEntity | "stock_movement" };
+      }
       break;
+    }
     case "correction.review": {
       admin(user);
       const request = find(state.corrections, payload.id, "Pengajuan koreksi");
       assert(request.status === "pending", "Pengajuan sudah ditinjau.");
       assert(typeof payload.approved === "boolean", "Keputusan tidak valid.");
-      if (payload.approved)
-        detail = correct(
+      if (payload.approved) {
+        const result = correct(
           state,
           user,
           {
@@ -1514,6 +1697,10 @@ export function executeCommand(
           },
           now,
         );
+        detail = result;
+        if (result.before.edited_at !== result.after.edited_at)
+          farmEvent = { activity: "record.edit", date: result.after.date, items: [], entity: request.entity };
+      }
       request.status = payload.approved ? "approved" : "rejected";
       request.reviewed_at = stamp;
       request.reviewed_by = user.id;
@@ -1535,7 +1722,9 @@ export function executeCommand(
     if (q.eggs || q.kg || q.trays)
       state.stock_movements.push({
         id: id("movement"),
-        date: before ? stamp : p.date,
+        date: wasStocked && action === "record.edit"
+          ? state.stock_movements.find(move => move.kind === "production" && move.reference_id === p.id)?.date ?? p.date
+          : before ? stamp : p.date,
         created_at: stamp,
         user_id: p.user_id,
         category: warehouseEggType(p.category),
@@ -1572,7 +1761,7 @@ export function executeCommand(
       if (correction.eggs || correction.kg || correction.trays)
         state.stock_movements.push({
           id: id("movement"),
-          date: stamp,
+          date: action === "record.edit" ? p.date : stamp,
           created_at: stamp,
           user_id: p.user_id,
           category: warehouseEggType(p.category),
@@ -1586,7 +1775,7 @@ export function executeCommand(
         kg: round(p.returned_kg - before.returned_kg),
         trays: p.returned_trays - before.returned_trays,
       };
-      if (q.eggs || q.kg || q.trays)
+      if ((q.eggs || q.kg || q.trays) && !(action === "record.edit" && payload.entity === "stock_movement"))
         state.stock_movements.push({
           id: id("movement"),
           date: stamp,

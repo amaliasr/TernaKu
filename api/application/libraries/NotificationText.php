@@ -60,6 +60,18 @@ final class NotificationText {
     /** Details are selected field-by-field. Customer, contact, notes, location and media never enter the text. */
     public static function activity(string $activity,array $details,string $actorName,string $eventAt): array {
         $who=self::actor($actorName); $recorded='Tercatat: '.self::dateTime($eventAt);
+        if($activity==='record.edit') {
+            $label=match($details['entity']??null) {
+                'production'=>'panen',
+                'sale'=>'penjualan',
+                default=>'gudang',
+            };
+            return ['title'=>"Catatan $label diedit",'message'=>self::bounded([
+                "$who memperbarui catatan $label.",
+                'Tanggal transaksi: '.self::businessDate($details['date']??null),
+                'Diedit: '.self::dateTime($eventAt),
+            ])];
+        }
         $items=$details['items']??(isset($details['category'])?[$details]:[]);
         if($activity==='sale.create') {
             $methods=['cash'=>'Tunai','transfer'=>'Transfer','qris'=>'QRIS','credit'=>'Piutang'];

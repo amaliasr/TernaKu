@@ -473,7 +473,20 @@ try {
     echo 'MEASURE compact bootstrap '.$compactBytes.' bytes vs legacy '.$legacyBytes.' bytes ('.round(100*(1-$compactBytes/$legacyBytes),2)."% reduction)\n";
     $media=mediaReq('/media/production/'.$pendingHarvest['id'].'?v='.hash('sha256',$atLimit),$e);
     check($media['body']===base64_decode(explode(',',$atLimit,2)[1]) && $media['type']==='image/png' && str_contains(strtolower($media['headers']),'cache-control: private, no-store'),'authenticated media returns original image bytes with private no-store response');
-    mediaReq('/media/production/'.$pendingHarvest['id'],$other,403); mediaReq('/media/profile/'.$sari['id'],$other,403); mediaReq('/media/profile/'.$sari['id'],$a); mediaReq('/media/production/'.$pendingHarvest['id'],'',401); mediaReq('/media/notification/'.$pendingHarvest['id'],$a,404); check(true,'media enforces session, kind allowlist, owner/admin access');
+    mediaReq('/media/production/'.$pendingHarvest['id'],$other,403); mediaReq('/media/profile/'.$sari['id'],$a); mediaReq('/media/production/'.$pendingHarvest['id'],'',401); mediaReq('/media/notification/'.$pendingHarvest['id'],$a,404); check(true,'transaction media enforces session, kind allowlist, owner/admin access');
+    $day=date('Y-m-d');
+    $teamPath='/team/activity?from='.$day.'&to='.$day;
+    req($teamPath,[],'','GET',401);
+    req('/team/activity?from[]=today&to='.$day,[],$other,'GET',422);
+    req('/team/activity?from='.date('Y-m-d',strtotime('-30 days')).'&to='.$day,[],$other,'GET',422);
+    $team=req($teamPath,[],$other,'GET');
+    $teamHarvest=first($team,'productions',fn($r)=>$r['id']===$pendingHarvest['id']);
+    $teamSale=first($team,'sales',fn($r)=>$r['user_id']===$sari['id']);
+    $teamOwner=first($team,'owners',fn($r)=>$r['id']===$sari['id']);
+    check($teamOwner['photo_ref']===$profileRef && mediaReq('/media/profile/'.$sari['id'],$other)['body']===$media['body']
+        && !array_intersect(['email','username','photo'],array_keys($teamOwner)) && !array_intersect(['customer','phone','photo','photo_ref','payments','balance','edit_history'],array_keys($teamSale))
+        && !array_intersect(['photo','photo_ref','location','notes','edit_history'],array_keys($teamHarvest)),
+        'all employees can read dated team activity and authorized profile photos without exposing private transaction fields');
     $sync=req('/sync/prices',[],$e,'GET'); $syncKeys=array_keys($sync); sort($syncKeys);
     check($syncKeys===['notifications','prices','settings','user'] && !array_key_exists('photo',$sync['user']) && !array_key_exists('photo_ref',$sync['user']) && !str_contains(json_encode($sync),'data:image/') && strlen(json_encode($sync))<50000,'five-second sync only includes prices, own notifications, safe user, settings');
     echo 'MEASURE price sync '.strlen(json_encode($sync))." bytes\n";
@@ -732,5 +745,6 @@ try {
     require __DIR__.'/stock-check-checks.php';
     require __DIR__.'/egg-type-checks.php';
     require __DIR__.'/barn-setup-checks.php';
+    require __DIR__.'/record-edit-checks.php';
     echo "\n$checks integration checks passed.\n";
 } catch(Throwable $e) { fwrite(STDERR,$e->getMessage()."\n"); exit(1); }
