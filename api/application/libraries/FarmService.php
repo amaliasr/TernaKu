@@ -369,9 +369,9 @@ class FarmService {
         if($compact) $state['price_cursor']=$this->priceCursor();
         foreach (self::COLLECTIONS as $kind=>$collection) {
             // Skip restricted tables entirely, and scope ownership in SQL before reading JSON.
-            if(!$admin && in_array($kind,['activity','feed_purchase'],true)) { $state[$collection]=[]; continue; }
+            if(!$admin && $kind==='activity') { $state[$collection]=[]; continue; }
             $shared=$checker && in_array($kind,['production','sale'],true);
-            $own=$kind==='notification' || (!$admin && !$shared && in_array($kind,['production','pickup','sale','correction','stock_movement','feed_usage','stock_check','stock_check_assignment'],true));
+            $own=$kind==='notification' || (!$admin && !$shared && in_array($kind,['production','pickup','sale','correction','stock_movement','feed_purchase','feed_usage','stock_check','stock_check_assignment'],true));
             $state[$collection]=$this->records($kind,$own?$this->actor['id']:null,$compact,$compact,null,$shared?$this->actor['id']:null);
         }
         $state['settings']=$this->settings();
@@ -1090,7 +1090,7 @@ class FarmService {
         if($approved) $this->insert('notification',['user_id'=>$id,'title'=>'Pendaftaran disetujui','message'=>'Selamat bergabung. Admin telah menyetujui akun Anda.','created_at'=>$this->now(),'read'=>false]);
     }
     private function purchaseFeed(array $p): void {
-        $this->admin(); $items=$p['items']??null; if(!is_array($items) || count($items)<1 || count($items)>100) throw new ApiProblem('Pembelian harus memiliki 1–100 item.'); $out=[]; $total=0;
+        $items=$p['items']??null; if(!is_array($items) || count($items)<1 || count($items)>100) throw new ApiProblem('Pembelian harus memiliki 1–100 item.'); $out=[]; $total=0;
         foreach($items as $item) {
             if(!is_array($item)) throw new ApiProblem('Item pakan tidak valid.');
             $feed=$this->text($item,'feed_id',40,true); $this->record('feed',$feed); $qty=$this->number($item,'quantity',0.001,false,1000000); $unit=$this->number($item,'unit_price',1,true,100000000); $sum=round($qty*$unit);

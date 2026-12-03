@@ -540,9 +540,9 @@ test("mixed good and cracked items each use their own immutable category price",
     [28000, 18000],
   );
 });
-test("feed procurement derives purchase receipt totals; consumption cannot overdraw", () => {
+test("an employee can buy and feed by barn with private history and shared stock", () => {
   let s = fixture();
-  s = cmd(s, "admin", "feed.purchase", {
+  s = cmd(s, "a", "feed.purchase", {
     date: DATE,
     supplier: "CV Pakan",
     items: [{ feed_id: "feed", quantity: 50, unit_price: 8000 }],
@@ -558,6 +558,12 @@ test("feed procurement derives purchase receipt totals; consumption cannot overd
     quantity: 35,
   });
   assert.equal(feedStock(s, "feed"), 15);
+  assert.equal(visibleState(s, s.users[1]).feed_purchases[0].user_id, "a");
+  assert.equal(visibleState(s, s.users[1]).feed_usages[0].barn_id, "barn");
+  const otherEmployee = visibleState(s, s.users[2]);
+  assert.deepEqual(otherEmployee.feed_purchases, []);
+  assert.deepEqual(otherEmployee.feed_usages, []);
+  assert.equal(feedStock(otherEmployee, "feed"), 15);
   assert.throws(
     () =>
       cmd(s, "a", "feed.use", {

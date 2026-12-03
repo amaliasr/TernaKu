@@ -349,6 +349,15 @@ try {
     $s=cmd('feed.purchase',['date'=>date('Y-m-d'),'supplier'=>'Toko Pakan','items'=>[['feed_id'=>$feed,'quantity'=>100,'unit_price'=>9000]],'paid'=>900000,'notes'=>''],$a); check($s['feed_purchases'][0]['total']===900000 && $s['feed_inventory'][$feed]==100,'feed purchase total, receipt number and stock');
     $s=cmd('feed.use',['date'=>date('Y-m-d'),'feed_id'=>$feed,'barn_id'=>$barn,'quantity'=>25,'notes'=>'Pagi'],$e); check($s['feed_inventory'][$feed]==75,'feed use reduces shared stock');
     cmd('feed.use',['date'=>date('Y-m-d'),'feed_id'=>$feed,'barn_id'=>$barn,'quantity'=>80,'notes'=>''],$e,422); check(true,'feed overuse rejected');
+    $employeePurchase=['date'=>date('Y-m-d'),'supplier'=>'Toko pilihan karyawan','items'=>[['feed_id'=>$feed,'quantity'=>5,'unit_price'=>8000]],'paid'=>40000];
+    $employeeFeed=cmd('feed.purchase',$employeePurchase,$e);
+    $purchased=first($employeeFeed,'feed_purchases',fn($row)=>$row['supplier']===$employeePurchase['supplier']);
+    $employeeUse=cmd('feed.use',['date'=>date('Y-m-d'),'feed_id'=>$feed,'barn_id'=>$barn,'quantity'=>2.5,'notes'=>'Sore'],$e);
+    $otherFeed=req('/bootstrap?compact=1',[],$other,'GET');
+    check(count($employeeFeed['feed_purchases'])===1 && !$otherFeed['feed_purchases'] && !$otherFeed['feed_usages'] && $purchased['user_id']===$sari['id']
+        && $employeeFeed['feed_inventory'][$feed]==80 && $otherFeed['feed_inventory'][$feed]==77.5 && $employeeUse['feed_usages'][0]['barn_id']===$barn,
+        'employee feed purchases and barn usage update shared stock while histories are owner-scoped');
+    cmd('feed.purchase',['date'=>date('Y-m-d'),'supplier'=>'Empty order','items'=>[]],$e,422);
     $feedInvoice=['date'=>date('Y-m-d'),'supplier'=>'Toko Cicilan','items'=>[['feed_id'=>$feed,'quantity'=>1,'unit_price'=>20000]],'paid'=>2000,'due_date'=>date('Y-m-d',strtotime('+7 days'))];
     $prior=businessSnapshot(); cmd('feed.purchase',array_replace($feedInvoice,['due_date'=>'2037-02-30']),$a,422); check(businessSnapshot()===$prior,'invalid purchase due date rolls back both purchase and stock');
     $ledgerState=cmd('feed.purchase',$feedInvoice,$a); $inv=first($ledgerState,'feed_purchases',fn($r)=>$r['supplier']==='Toko Cicilan');

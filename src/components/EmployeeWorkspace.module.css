@@ -777,6 +777,11 @@
 .optionalPage {
   min-width: 0;
 }
+.feedList {
+  --bs-list-group-color: var(--text);
+  --bs-list-group-bg: var(--surface);
+  --bs-list-group-border-color: var(--surface-raised);
+}
 .bottomNav {
   width: min(100%, 720px);
   position: fixed;
@@ -784,7 +789,7 @@
   left: 50%;
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid #dfe6d8;
   background: #fffffffa;
